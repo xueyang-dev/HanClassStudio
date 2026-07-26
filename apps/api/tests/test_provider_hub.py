@@ -26,6 +26,8 @@ from hcs_api.comfyui_runtime import (
     RuntimeOperationSummary,
     RuntimeSnapshot,
 )
+from hcs_api.comfyui_model import ModelPackageSnapshot
+from hcs_api.comfyui_teaching_image import GenerationCapabilitySnapshot
 from hcs_api.main import app
 from hcs_api.models import ImageProviderSettings, ProviderSettings, SafeValidationErrorEnvelope
 
@@ -89,6 +91,40 @@ def _runtime_snapshot(status: str, *, installed: bool) -> RuntimeSnapshot:
     )
 
 
+def _model_snapshot(*, installed: bool, ready: bool) -> ModelPackageSnapshot:
+    return ModelPackageSnapshot(
+        name="Stable Diffusion v1.5 FP16 教学插图模型",
+        version="1.5-fp16-emaonly",
+        status="model_ready" if ready else "not_installed",
+        installed=installed,
+        model_ready=ready,
+        workflow_ready=True,
+        model_size=2_132_696_762,
+        model_sha256="e9476a13728cd75d8279f6ec8bad753a66a1957ca375a1464dc63b37db6e3916",
+        model_source_revision="4fddeb7f9096623f1b77f4708feb96126a08a0cf",
+        model_license="CreativeML Open RAIL-M",
+        estimated_download_bytes=2_132_711_147,
+    )
+
+
+def _generation_snapshot(
+    *,
+    runtime_ready: bool,
+    model_installed: bool,
+    model_ready: bool,
+    ready: bool,
+) -> GenerationCapabilitySnapshot:
+    return GenerationCapabilitySnapshot(
+        runtime_installed=True,
+        runtime_ready=runtime_ready,
+        model_installed=model_installed,
+        model_ready=model_ready,
+        workflow_ready=True,
+        generation_ready=ready,
+        checked_at=datetime.now(timezone.utc).isoformat(),
+    )
+
+
 def test_hub_catalog_separates_domain_layers_and_actions(tmp_path, monkeypatch) -> None:
     client = _isolate(tmp_path, monkeypatch)
     monkeypatch.setattr(hub, "runtime_snapshot", lambda **_kwargs: _runtime_snapshot("not_installed", installed=False))
@@ -118,10 +154,95 @@ def test_hub_catalog_separates_domain_layers_and_actions(tmp_path, monkeypatch) 
     assert comfyui["ready"] is False
     assert comfyui["runtime_ready"] is False
     assert comfyui["generation_ready"] is False
-    assert comfyui["capabilities"] == ["local_image_runtime"]
-    assert comfyui["capability_package"]["model_packages"] == []
-    assert comfyui["capability_package"]["workflow_packs"] == []
+    assert comfyui["capabilities"] == [
+        "local_image_runtime",
+        "teaching_illustration",
+        "vocabulary_image",
+        "classroom_scene",
+    ]
+    assert comfyui["capability_package"]["model_packages"][0]["sha256"] == (
+        "e9476a13728cd75d8279f6ec8bad753a66a1957ca375a1464dc63b37db6e3916"
+    )
+    assert comfyui["capability_package"]["workflow_packs"][0]["id"] == (
+        "hcs.teaching-illustration-sd15-core"
+    )
     assert "install_runtime" in comfyui["available_actions"]
+
+
+def test_comfyui_generation_ready_requires_runtime_model_and_workflow(
+    tmp_path, monkeypatch
+) -> None:
+    _isolate(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        hub,
+        "runtime_snapshot",
+        lambda **_kwargs: _runtime_snapshot("runtime_ready", installed=True),
+    )
+    monkeypatch.setattr(
+        hub,
+        "model_snapshot",
+        lambda **_kwargs: _model_snapshot(installed=False, ready=False),
+    )
+    monkeypatch.setattr(
+        hub,
+        "generation_capability_snapshot",
+        lambda **_kwargs: _generation_snapshot(
+            runtime_ready=True,
+            model_installed=False,
+            model_ready=False,
+            ready=False,
+        ),
+    )
+    runtime_only = hub._comfyui_package_item(hub.detect_hardware())
+    assert runtime_only.runtime_ready is True
+    assert runtime_only.generation_ready is False
+    assert runtime_only.status == "runtime_ready"
+    assert "install_model" not in runtime_only.available_actions
+
+    monkeypatch.setattr(
+        hub,
+        "runtime_snapshot",
+        lambda **_kwargs: _runtime_snapshot("stopped", installed=True),
+    )
+    monkeypatch.setattr(
+        hub,
+        "model_snapshot",
+        lambda **_kwargs: _model_snapshot(installed=True, ready=True),
+    )
+    monkeypatch.setattr(
+        hub,
+        "generation_capability_snapshot",
+        lambda **_kwargs: _generation_snapshot(
+            runtime_ready=False,
+            model_installed=True,
+            model_ready=True,
+            ready=False,
+        ),
+    )
+    stopped = hub._comfyui_package_item(hub.detect_hardware())
+    assert stopped.generation_ready is False
+    assert {"repair_model", "uninstall_model"}.issubset(stopped.available_actions)
+
+    monkeypatch.setattr(
+        hub,
+        "runtime_snapshot",
+        lambda **_kwargs: _runtime_snapshot("runtime_ready", installed=True),
+    )
+    monkeypatch.setattr(
+        hub,
+        "generation_capability_snapshot",
+        lambda **_kwargs: _generation_snapshot(
+            runtime_ready=True,
+            model_installed=True,
+            model_ready=True,
+            ready=True,
+        ),
+    )
+    ready = hub._comfyui_package_item(hub.detect_hardware())
+    assert ready.status == "ready"
+    assert ready.ready is True
+    assert ready.generation_ready is True
+    assert "check_generation" in ready.available_actions
 
 
 def test_comfyui_runtime_install_task_and_failure_are_backend_authoritative(tmp_path, monkeypatch) -> None:
@@ -170,6 +291,16 @@ def test_comfyui_runtime_install_task_and_failure_are_backend_authoritative(tmp_
 def test_comfyui_runtime_lifecycle_repair_uninstall_logs_and_directory_contract(tmp_path, monkeypatch) -> None:
     client = _isolate(tmp_path, monkeypatch)
     state = {"status": "stopped", "installed": True}
+    guard_events: list[str] = []
+
+    class GenerationGuard:
+        def __enter__(self):
+            guard_events.append("enter")
+
+        def __exit__(self, *_args):
+            guard_events.append("exit")
+
+    monkeypatch.setattr(hub, "model_generation_guard", GenerationGuard)
     monkeypatch.setattr(hub, "runtime_snapshot", lambda **_kwargs: _runtime_snapshot(state["status"], installed=state["installed"]))
     monkeypatch.setattr(hub, "start_runtime", lambda: state.update(status="runtime_ready"))
     monkeypatch.setattr(hub, "stop_runtime", lambda **_kwargs: state.update(status="stopped"))
@@ -216,6 +347,7 @@ def test_comfyui_runtime_lifecycle_repair_uninstall_logs_and_directory_contract(
     stopped = client.post("/api/providers/hub/packages/hcs.comfyui-runtime/stop")
     assert stopped.status_code == 200
     assert stopped.json()["status"] == "stopped"
+    assert guard_events == ["enter", "exit", "enter", "exit"]
 
     def repair(_task_id, *, operation, progress, cancel, confirmation):
         assert operation == "repair"
@@ -334,6 +466,12 @@ def test_comfyui_runtime_openapi_matches_lifecycle_responses(tmp_path, monkeypat
         ("/api/providers/hub/packages/{package_id}/install-task", "get", "ProviderInstallTask"),
         ("/api/providers/hub/packages/{package_id}/logs", "get", "RuntimeLogsResponse"),
         ("/api/providers/hub/packages/{package_id}/directory", "get", "RuntimeDirectoryAction"),
+        ("/api/providers/hub/packages/{package_id}/model/install", "post", "ProviderInstallStartResponse"),
+        ("/api/providers/hub/packages/{package_id}/model/repair", "post", "ProviderInstallStartResponse"),
+        ("/api/providers/hub/packages/{package_id}/model/uninstall", "post", "ProviderInstallStartResponse"),
+        ("/api/providers/hub/packages/{package_id}/model/prepare-repair", "post", "ModelOperationConfirmation"),
+        ("/api/providers/hub/packages/{package_id}/model/prepare-uninstall", "post", "ModelOperationConfirmation"),
+        ("/api/providers/hub/packages/{package_id}/generation/health", "post", "ProviderHubItem"),
     ):
         response_schema = paths[path][method]["responses"]["200"]["content"]["application/json"]["schema"]
         assert response_schema["$ref"] == f"#/components/schemas/{schema}"

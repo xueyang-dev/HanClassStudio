@@ -186,26 +186,43 @@ test("Provider Hub refresh summary, source details, real fixture install, and na
 });
 
 
-test("ComfyUI Runtime installs, starts, stays model-incomplete, stops, and uninstalls", async ({ page }) => {
+test("ComfyUI Runtime and fixed teaching model expose truthful generation readiness", async ({ page }) => {
   const initialCatalog = await (await page.request.get("http://127.0.0.1:8012/api/providers/hub")).json();
   const initial = initialCatalog.providers.find((provider) => provider.id === "hcs.comfyui-runtime");
   let status = "not_installed";
   let installed = false;
   let activeTask = null;
+  let modelInstalled = false;
   const actions = () => {
     if (!installed) return ["install_runtime", "view_runtime_logs", "open_runtime_directory"];
-    if (status === "runtime_ready") return ["stop_runtime", "force_stop_runtime", "check_runtime", "view_runtime_logs", "open_runtime_directory"];
-    return ["start_runtime", "check_runtime", "repair_runtime", "uninstall_runtime", "view_runtime_logs", "open_runtime_directory"];
+    if (status === "runtime_ready") return ["stop_runtime", "force_stop_runtime", "check_runtime", ...(modelInstalled ? ["check_generation"] : []), "view_runtime_logs", "open_runtime_directory"];
+    return ["start_runtime", "check_runtime", "repair_runtime", "uninstall_runtime", ...(modelInstalled ? ["repair_model", "uninstall_model"] : ["install_model"]), "view_runtime_logs", "open_runtime_directory"];
   };
   const provider = () => ({
     ...initial,
-    status,
+    status: status === "runtime_ready" && modelInstalled ? "ready" : status,
     installed,
-    configured: installed,
-    ready: false,
+    configured: installed && modelInstalled,
+    ready: status === "runtime_ready" && modelInstalled,
     runtime_ready: status === "runtime_ready",
-    generation_ready: false,
+    generation_ready: status === "runtime_ready" && modelInstalled,
     available_actions: actions(),
+    model_details: {
+      ...initial.model_details,
+      status: modelInstalled ? "model_ready" : "not_installed",
+      installed: modelInstalled,
+      model_ready: modelInstalled,
+      workflow_ready: true,
+    },
+    generation_details: {
+      ...initial.generation_details,
+      runtime_installed: installed,
+      runtime_ready: status === "runtime_ready",
+      model_installed: modelInstalled,
+      model_ready: modelInstalled,
+      workflow_ready: true,
+      generation_ready: status === "runtime_ready" && modelInstalled,
+    },
     runtime_details: {
       ...initial.runtime_details,
       status,
@@ -216,8 +233,8 @@ test("ComfyUI Runtime installs, starts, stays model-incomplete, stops, and unins
       actual_port: status === "runtime_ready" ? 8188 : null,
     },
   });
-  const task = (id, operation, state, phase, progress) => ({
-    task_id: id, package_id: "hcs.comfyui-runtime", operation, state, phase, progress,
+  const task = (id, operation, state, phase, progress, mutationTarget = "runtime") => ({
+    task_id: id, package_id: "hcs.comfyui-runtime", operation, mutation_target: mutationTarget, state, phase, progress,
     current_file_progress: progress, downloaded_bytes: 11611291, total_bytes: 11611291,
     message: phase, started_at: new Date().toISOString(), updated_at: new Date().toISOString(),
     finished_at: state === "completed" ? new Date().toISOString() : null,
@@ -241,6 +258,15 @@ test("ComfyUI Runtime installs, starts, stays model-incomplete, stops, and unins
     activeTask = task("comfy-install-e2e", "install", "completed", "completed", 100);
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(activeTask) });
   });
+  await page.route("**/api/providers/hub/packages/hcs.comfyui-runtime/model/install", async (route) => {
+    activeTask = task("model-install-e2e", "install", "queued", "preflight", 0, "model");
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ task: activeTask, provider: { ...provider(), status: "installing", available_actions: ["cancel_install", "view_runtime_logs"] } }) });
+  });
+  await page.route("**/api/providers/hub/install-tasks/model-install-e2e", async (route) => {
+    modelInstalled = true;
+    activeTask = task("model-install-e2e", "install", "completed", "completed", 100, "model");
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(activeTask) });
+  });
   await page.route("**/api/providers/hub/packages/hcs.comfyui-runtime/start", async (route) => {
     status = "runtime_ready";
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(provider()) });
@@ -248,6 +274,46 @@ test("ComfyUI Runtime installs, starts, stays model-incomplete, stops, and unins
   await page.route("**/api/providers/hub/packages/hcs.comfyui-runtime/stop", async (route) => {
     status = "stopped";
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(provider()) });
+  });
+  const modelUninstallIdentity = "d".repeat(64);
+  const modelUninstallToken = "e".repeat(64);
+  await page.route("**/api/providers/hub/packages/hcs.comfyui-runtime/model/prepare-uninstall", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        summary: {
+          operation: "uninstall",
+          package_id: "hcs.sd15-teaching-illustration-fp16",
+          version: "1.5-fp16-emaonly",
+          installation_identity: modelUninstallIdentity,
+          model_sha256: "e9476a13728cd75d8279f6ec8bad753a66a1957ca375a1464dc63b37db6e3916",
+          tree_identity: "f".repeat(64),
+          replaces_model_files: false,
+          preserves_runtime: true,
+          preserves_projects: true,
+          preserves_other_models: true,
+        },
+        confirmation_token: modelUninstallToken,
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    });
+  });
+  await page.route("**/api/providers/hub/packages/hcs.comfyui-runtime/model/uninstall", async (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      confirmation_token: modelUninstallToken,
+      expected_model_identity: modelUninstallIdentity,
+      preserve_runtime: true,
+      preserve_projects: true,
+      preserve_other_models: true,
+    });
+    activeTask = task("model-uninstall-e2e", "uninstall", "queued", "preflight", 0, "model");
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ task: activeTask, provider: { ...provider(), status: "installing", available_actions: ["cancel_install", "view_runtime_logs"] } }) });
+  });
+  await page.route("**/api/providers/hub/install-tasks/model-uninstall-e2e", async (route) => {
+    modelInstalled = false;
+    activeTask = task("model-uninstall-e2e", "uninstall", "completed", "completed", 100, "model");
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(activeTask) });
   });
   const uninstallIdentity = "a".repeat(64);
   const uninstallToken = "b".repeat(64);
@@ -293,17 +359,27 @@ test("ComfyUI Runtime installs, starts, stays model-incomplete, stops, and unins
   await page.goto("/");
   await page.getByRole("button", { name: "教学能力中心", exact: true }).first().click();
   const hub = page.locator("dialog.provider-hub-dialog[open]");
-  const card = hub.locator(".provider-hub-card").filter({ hasText: "ComfyUI 本地运行环境" }).first();
-  await expect(card).toContainText("本阶段没有图片生成功能");
+  const card = hub.locator(".provider-hub-card").filter({ hasText: "ComfyUI 本地教学图片" }).first();
+  await expect(card).toContainText("当前可以生成图片");
+  await expect(card).toContainText("未就绪");
   await expect(card.getByRole("button", { name: /生成图片/ })).toHaveCount(0);
   await card.getByRole("button", { name: "安装运行环境", exact: true }).click();
   await expect(card.getByText("已安装，当前停止", { exact: true })).toBeVisible();
-  await expect(card).toContainText("运行环境可用，但尚未安装图片模型");
+  await expect(card.getByRole("button", { name: "安装教学图片模型", exact: true })).toBeVisible();
+  await card.getByRole("button", { name: "安装教学图片模型", exact: true }).click();
+  await expect(card.getByRole("button", { name: "修复图片模型", exact: true })).toBeVisible();
+  await expect(card).toContainText("教学图片模型");
+  await expect(card).toContainText("教学插图工作流");
+  await expect(card).toContainText("当前可以生成图片");
   await card.getByRole("button", { name: "启动", exact: true }).click();
-  await expect(card.getByText("运行环境可用", { exact: true })).toBeVisible();
+  await expect(card.getByText("当前可用", { exact: true })).toBeVisible();
+  await expect(card.locator('.provider-hub-readiness-grid p[data-ready="true"]')).toHaveCount(4);
   await expect(card.getByRole("button", { name: /生成图片/ })).toHaveCount(0);
   await card.getByRole("button", { name: "停止", exact: true }).click();
   await expect(card.getByText("已安装，当前停止", { exact: true })).toBeVisible();
+  await expect(card.getByText("当前可以生成图片", { exact: true }).locator("..")).toHaveAttribute("data-ready", "false");
+  await card.getByRole("button", { name: "卸载图片模型", exact: true }).click();
+  await expect(card.getByRole("button", { name: "安装教学图片模型", exact: true })).toBeVisible();
   await card.getByRole("button", { name: "卸载", exact: true }).click();
   await expect(card.getByText("未安装", { exact: true })).toBeVisible();
   await expect.poll(() => hub.evaluate((element) => ({ scroll: element.scrollWidth, client: element.clientWidth }))).toEqual({ scroll: 390, client: 390 });
@@ -363,7 +439,7 @@ test("ComfyUI archive security fixture never renders Runtime ready", async ({ pa
 
   await page.goto("/");
   await page.getByRole("button", { name: "教学能力中心", exact: true }).first().click();
-  const card = page.locator("dialog.provider-hub-dialog[open] .provider-hub-card").filter({ hasText: "ComfyUI 本地运行环境" }).first();
+  const card = page.locator("dialog.provider-hub-dialog[open] .provider-hub-card").filter({ hasText: "ComfyUI 本地教学图片" }).first();
   await card.getByRole("button", { name: "安装运行环境", exact: true }).click();
   await expect(card.getByText("archive 未通过安全检查，未发布 Runtime。", { exact: true })).toBeVisible();
   await expect(card.getByText("运行环境可用", { exact: true })).toHaveCount(0);
