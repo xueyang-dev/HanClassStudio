@@ -52,6 +52,11 @@ PYTHONPATH=apps/api/src uv run --project apps/api \
 完整基准只需去掉 `--case-id` 参数并使用新的 output directory。pilot 与完整基准使用不同目录，避免
 把 pilot 结果误当作完整结果。
 
+在 macOS arm64 的 opt-in 真实运行中，启动 Runtime 的所属进程必须在批量执行期间保持存活；建议由
+长期运行的 API/Provider Hub 进程启动 Runtime，或在同一个持续 Python 会话中先调用
+`start_runtime()` 再调用 `run_benchmark()`。一次性启动命令退出会关闭 ComfyUI 继承的 stdout 管道，
+导致 ComfyUI 返回 `execution_error` / `BrokenPipeError`；这类结果会被保留为失败，不会被当作成功。
+
 ## 技术检查与报告
 
 每个成功结果必须同时通过：PNG signature/CRC/尺寸/大小检查、图片 SHA-256、provenance SHA-256、
