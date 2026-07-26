@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, Cloud, Download, ExternalLink, HardDrive, 
 
 import {
   cancelProviderHubInstall,
+  checkProviderGeneration,
   checkProviderHubHealth,
   deleteOnlineProviderConfig,
   fetchOnlineProviderConfig,
@@ -12,6 +13,9 @@ import {
   fetchProviderHubRefresh,
   fetchProviderRuntimeDirectoryAction,
   fetchProviderRuntimeLogs,
+  installProviderModel,
+  mutateProviderModel,
+  prepareProviderModelMutation,
   prepareProviderRuntimeMutation,
   repairProviderRuntime,
   saveOnlineProviderConfig,
@@ -228,6 +232,64 @@ export function ProviderHubDialog({ onClose, onOpenSettings }: { onClose: () => 
     return mutateRuntime(item, "install");
   }
 
+  async function mutateModel(item: ProviderHubItem, operation: "install" | "repair" | "uninstall"): Promise<void> {
+    if (!beginMutation(item.id)) return;
+    setError("");
+    try {
+      const confirmation = operation === "install"
+        ? null
+        : await prepareProviderModelMutation(item.id, operation);
+      if (
+        operation === "repair"
+        && !window.confirm(t("provider.hub.modelRepairConfirm"))
+      ) {
+        endMutation(item.id);
+        return;
+      }
+      if (
+        operation === "uninstall"
+        && !window.confirm(t("provider.hub.modelUninstallConfirm"))
+      ) {
+        endMutation(item.id);
+        return;
+      }
+      const started = operation === "install"
+        ? await installProviderModel(item.id)
+        : await mutateProviderModel(item.id, operation, confirmation!);
+      let task = started.task;
+      setHubState((current) => applyProviderHubInstallStart(current.catalog, current.installTasks, started));
+      endMutation(item.id);
+      const deadline = Date.now() + 60 * 60_000;
+      while (!TERMINAL_TASKS.has(task.state)) {
+        if (Date.now() >= deadline) throw new Error(t("provider.hub.installTimeout"));
+        await wait(250);
+        task = await fetchProviderHubInstall(task.task_id);
+        if (!mountedRef.current) return;
+        setHubState((current) => ({ ...current, installTasks: { ...current.installTasks, [item.id]: task } }));
+      }
+      await reload();
+    } catch (nextError) {
+      setError(errorText(nextError, t, t("provider.hub.installFailed")));
+      await reload().catch(() => undefined);
+    } finally {
+      endMutation(item.id);
+    }
+  }
+
+  async function checkGeneration(item: ProviderHubItem): Promise<void> {
+    if (!beginMutation(item.id)) return;
+    setError("");
+    try {
+      await checkProviderGeneration(item.id);
+      await reload();
+    } catch (nextError) {
+      setError(errorText(nextError, t, t("provider.hub.generationCheckFailed")));
+      await reload().catch(() => undefined);
+    } finally {
+      endMutation(item.id);
+    }
+  }
+
   async function runtimeLifecycle(item: ProviderHubItem, action: "start" | "stop" | "force-stop"): Promise<void> {
     if (!beginMutation(item.id)) return;
     setError("");
@@ -376,6 +438,9 @@ export function ProviderHubDialog({ onClose, onOpenSettings }: { onClose: () => 
     const displayDescription = copy ? t(`provider.hub.advancedProvider.${copy.description}`) : item.description;
     const logs = runtimeLogs[item.id];
     const runtimeNotice = runtimeNotices[item.id];
+    const generation = item.generation_details;
+    const modelInstalled = generation?.model_installed ?? item.model_details?.installed ?? false;
+    const workflowReady = generation?.workflow_ready ?? item.model_details?.workflow_ready ?? false;
     return (
       <article className={`provider-hub-card status-${item.status}`} key={item.id}>
         <header>
@@ -404,11 +469,17 @@ export function ProviderHubDialog({ onClose, onOpenSettings }: { onClose: () => 
         )}
         {item.runtime_details && (
           <section className="provider-hub-runtime-summary" aria-label={t("provider.hub.runtimeSummary")}>
-            <p><strong>{t("provider.hub.runtimeBoundary")}</strong> {item.runtime_details.no_model_message}</p>
+            <div className="provider-hub-readiness-grid">
+              <p data-ready={item.runtime_ready}><strong>{t("provider.hub.runtimeUsable")}</strong><span>{item.runtime_ready ? t("provider.hub.readyYes") : t("provider.hub.readyNo")}</span></p>
+              <p data-ready={modelInstalled}><strong>{t("provider.hub.modelInstalled")}</strong><span>{modelInstalled ? t("provider.hub.readyYes") : t("provider.hub.readyNo")}</span></p>
+              <p data-ready={workflowReady}><strong>{t("provider.hub.workflowReady")}</strong><span>{workflowReady ? t("provider.hub.readyYes") : t("provider.hub.readyNo")}</span></p>
+              <p data-ready={item.generation_ready}><strong>{t("provider.hub.generationReady")}</strong><span>{item.generation_ready ? t("provider.hub.readyYes") : t("provider.hub.readyNo")}</span></p>
+            </div>
             <p>{t("provider.hub.runtimeDownload", { size: formatBytes(item.runtime_details.estimated_download_bytes) })}</p>
+            {item.model_details && <p>{t("provider.hub.modelDownload", { size: formatBytes(item.model_details.estimated_download_bytes) })}</p>}
             <p>{t("provider.hub.runtimePlatform", { support: item.runtime_details.platform_support })}</p>
             {item.runtime_details.modified && <p className="provider-hub-warning"><AlertTriangle size={16} aria-hidden="true" />{t("provider.hub.runtimeModified")}</p>}
-            <p className="provider-hub-phase2c">{t("provider.hub.runtimeNextStep")}</p>
+            {!item.generation_ready && <p className="provider-hub-phase2c">{t("provider.hub.generationBoundary")}</p>}
           </section>
         )}
         {runtimeNotice && <p className="provider-hub-runtime-notice" role="status">{runtimeNotice}</p>}
@@ -428,6 +499,10 @@ export function ProviderHubDialog({ onClose, onOpenSettings }: { onClose: () => 
           {hasProviderHubAction(item, "force_stop_runtime") && <button type="button" className="danger-button" disabled={pendingMutationIds.has(item.id)} onClick={() => void runtimeLifecycle(item, "force-stop")}>{t("provider.hub.runtimeForceStop")}</button>}
           {hasProviderHubAction(item, "repair_runtime") && <button type="button" className="secondary" disabled={pendingMutationIds.has(item.id)} onClick={() => void mutateRuntime(item, "repair")}>{t("provider.hub.runtimeRepair")}</button>}
           {hasProviderHubAction(item, "uninstall_runtime") && <button type="button" className="danger-button" disabled={pendingMutationIds.has(item.id)} onClick={() => void mutateRuntime(item, "uninstall")}>{t("provider.hub.runtimeUninstall")}</button>}
+          {hasProviderHubAction(item, "install_model") && <button type="button" className="primary" disabled={pendingMutationIds.has(item.id)} onClick={() => void mutateModel(item, "install")}><Download size={16} />{t("provider.hub.modelInstall")}</button>}
+          {hasProviderHubAction(item, "repair_model") && <button type="button" className="secondary" disabled={pendingMutationIds.has(item.id)} onClick={() => void mutateModel(item, "repair")}>{t("provider.hub.modelRepair")}</button>}
+          {hasProviderHubAction(item, "uninstall_model") && <button type="button" className="danger-button" disabled={pendingMutationIds.has(item.id)} onClick={() => void mutateModel(item, "uninstall")}>{t("provider.hub.modelUninstall")}</button>}
+          {hasProviderHubAction(item, "check_generation") && <button type="button" className="secondary" disabled={pendingMutationIds.has(item.id)} onClick={() => void checkGeneration(item)}>{t("provider.hub.generationCheck")}</button>}
           {hasProviderHubAction(item, "cancel_install") && task && !TERMINAL_TASKS.has(task.state) && <button type="button" className="secondary" disabled={!task.cancellable || task.cancel_requested} onClick={() => void cancel(item)}>{t("provider.hub.cancel")}</button>}
           {hasProviderHubAction(item, "configure") && <button type="button" className="primary" onClick={() => item.id === "hcs.online-image-high-quality" ? void openOnlineConfig() : (onClose(), onOpenSettings())}>{t("provider.hub.configure")}</button>}
           {hasProviderHubAction(item, "test_connection") && item.id === "hcs.online-image-high-quality" && <button type="button" className="secondary" disabled={configBusy} onClick={() => void testConnection()}>{t("provider.hub.test")}</button>}

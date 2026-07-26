@@ -28,3 +28,12 @@ nodes, or remote sources. `comfyui/locks/comfyui-macos-arm64-py311.lock` is the
 generated dependency inventory for the single experimental macOS Apple Silicon
 adapter. See `docs/comfyui-runtime-phase-2b.md` for source attribution, GPL
 obligations, security, lifecycle, testing, and explicit non-goals.
+
+`comfyui/model-package-sd15-fp16.v1.json` is the separate Phase 2C contract for
+one commit-pinned Comfy Org Stable Diffusion v1.5 FP16 SafeTensors checkpoint
+and its pinned CreativeML Open RAIL-M license text. The code-owned installer
+accepts no other URL or model identity. The matching
+`comfyui/workflows/teaching-illustration-sd15-core.v1.json` authorizes only the
+seven listed official core nodes and fixed sampling/output policy. See
+`docs/comfyui-teaching-image-phase-2c.md`; neither file grants registry data
+generic model-download or ComfyUI-graph execution authority.

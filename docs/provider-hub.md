@@ -65,7 +65,7 @@ The first featured entries are:
 
 | ID | Type | Current behavior |
 | --- | --- | --- |
-| `hcs.comfyui-runtime` | local Runtime | Defines and supervises a fixed official ComfyUI Runtime contract. macOS Apple Silicon on macOS 14+ is install-enabled as experimental with a reviewed uv/Python/wheel-only bundle. It contains no model or workflow. |
+| `hcs.comfyui-runtime` | local Runtime + one fixed teaching-image capability | Defines and supervises the fixed official ComfyUI Runtime, one commit-pinned SD 1.5 FP16 Model Package, and one official-core-node Workflow Pack. macOS Apple Silicon on macOS 14+ is experimental. |
 | `hcs.teaching-video-basic` | local | Probes system FFmpeg/ffprobe, required encoders/decoders, subtitle filter, and a usable CJK font. It does not install FFmpeg. |
 | `hcs.local-image-basic` | local | Installs a bundled, checksum-pinned JSON fixture through the real asynchronous task pipeline. It is a safe lifecycle proof, not a generative model. |
 | `hcs.online-image-high-quality` | online | Configures and tests the user's OpenAI image API credentials. The default is `gpt-image-2`; generation/editing still uses the existing media pipeline adapter. |
@@ -160,13 +160,13 @@ size budgets, private exclusive extraction, post-walk verification, atomic
 publish, and a durable recovery journal. These protections do not broaden the
 fixture installer or authorize registry-provided archives.
 
-## Phase 2B controlled ComfyUI Runtime
+## Phase 2B Runtime and Phase 2C fixed teaching image
 
-The ComfyUI card is a Runtime package, not a local-image Provider. Its backend
-projection adds `runtime_ready`, `generation_ready`, and `runtime_details` while
-keeping the legacy `ready` field false. In Phase 2B, `generation_ready` is
-always false, Model Package and Workflow Pack arrays are empty, and the card
-exposes no image-generation action.
+The ComfyUI card presents one capability package without collapsing its
+layers. `RuntimeSnapshot.generation_ready` stays false. The Hub projection adds
+the fixed model/workflow details and computes `generation_ready` only when
+Runtime, model, and workflow are jointly ready. Runtime-only installation never
+sets legacy `ready` or generation readiness.
 
 Backend actions are specific to the lifecycle:
 
@@ -175,18 +175,24 @@ install_runtime / cancel_install
 start_runtime / stop_runtime / force_stop_runtime
 check_runtime / repair_runtime / uninstall_runtime
 view_runtime_logs / open_runtime_directory
+install_model / repair_model / uninstall_model
+check_generation
 ```
 
-Install, repair, and uninstall return the common asynchronous `{task,
-provider}` shape. Repair and uninstall first require a backend prepare call and
-a short-lived one-time confirmation token bound to the current installation,
-tree identity, modified state, operation, and expiry; execution revalidates the
-identity. Start, stop, and health return a current Provider snapshot.
+Runtime and model install, repair, and uninstall return the common asynchronous
+`{task, provider}` shape and identify the mutation target. Both repair and
+uninstall families require their own backend prepare call and a short-lived
+single-use confirmation bound to the current owned identity, operation, and
+expiry. Runtime operations preserve models; model operations preserve Runtime,
+other models, and projects.
 The directory endpoint returns an opaque desktop action rather than a machine
 path. A normal catalog read uses persisted Runtime/process state and the
 manifest-bound source-tree identity; it does not start the Runtime, make a
 health HTTP call, or run the full dependency probe. Start and explicit health
-perform the deep source/Python/lock/custom-node and ComfyUI API checks.
+perform the deep source/Python/lock/custom-node and ComfyUI API checks. Explicit
+generation health additionally verifies the exact model/SafeTensors identity,
+fixed workflow digest, seven required core node classes, and the checkpoint
+inventory.
 
 macOS Apple Silicon on macOS 14+ is install-enabled as `experimental`. Its
 adapter is bound to exact reviewed uv and CPython artifacts plus an 83-entry
@@ -196,7 +202,8 @@ allowlist and perform no dependency resolution. Windows/Linux adapters are
 dependencies, archive policy, artifact/license identities, process and listener
 ownership, loopback networking, recovery, repair/uninstall, real-host evidence,
 attribution, and limits are documented in
-[Controlled ComfyUI Runtime — Phase 2B](comfyui-runtime-phase-2b.md).
+[Controlled ComfyUI Runtime — Phase 2B](comfyui-runtime-phase-2b.md) and
+[Controlled ComfyUI Teaching Image — Phase 2C](comfyui-teaching-image-phase-2c.md).
 
 ## Online configuration and secrets
 
@@ -285,8 +292,9 @@ estimate is shown because phase 1 has no representative benchmark.
 - Frontend state: exact action gating, teacher-facing filters, and direct safe/
   legacy error-envelope parsing tests.
 - Playwright: no startup refresh, explicit refresh, failed install never ready,
-  real fixture install, complete fake ComfyUI Runtime lifecycle, unsafe archive
-  never ready, no image-generation action, mobile overflow, Escape/focus
+  real fixture install, complete fake Runtime/model lifecycle with four truthful
+  readiness facts, unsafe archive never ready, no generic generation action,
+  mobile overflow, Escape/focus
   restoration, and explicit configuration without secret rendering or
   placeholder-model inheritance.
 - Repository gate: full `npm test` plus full Playwright E2E.
@@ -296,15 +304,23 @@ estimate is shown because phase 1 has no representative benchmark.
 - arbitrary GitHub/Hugging Face/ComfyUI discovery or installation;
 - remote shell, Python, npm, Docker, Homebrew, or system-package commands;
 - installing FFmpeg, GPU drivers, CUDA, or DirectML;
-- real local model downloads or model execution;
+- arbitrary local model downloads or model execution outside the one fixed
+  Phase 2C package;
 - detached registry signatures, transparency logs, or multi-process locks;
 - encrypted/keychain secret storage or reliable performance estimates;
 - uninstall/update/log-view actions for the phase-1 JSON capability fixture;
 - automatic refresh, implicit credential writes, or quality-gate bypasses.
 
-## Phase 2C follow-up
+## Phase 2C controlled slice
 
-The next ComfyUI slice is a separately pinned Model Package, not another
-Runtime installer. It needs its own source/license/hash/size/hardware policy and
-must preserve the Phase 2B Runtime, custom-node, process, and loopback boundary.
-No model, workflow execution, or generation action is implemented here.
+The implemented Phase 2C exception is one separately pinned Model Package and
+one fixed Workflow Pack. It preserves every Phase 2B custom-node, process,
+loopback, dependency, and physical-directory boundary. The sole project API
+accepts a `TeachingImageRequest`, builds the graph internally, verifies one PNG
+and provenance record, and registers a `VerifiedImageArtifact` in the Asset
+Manifest. Execution history must match the caller-assigned job UUID, client,
+and complete fixed graph; Runtime/model/workflow identities are checked again
+before publication. Generation and model mutation share one lock, and every
+registration starts from a fresh bounded Manifest read plus a post-execution
+optimistic revision recheck. It does not expose a generic ComfyUI execution API
+or automatically generate lesson images.

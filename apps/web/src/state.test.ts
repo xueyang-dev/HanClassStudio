@@ -262,7 +262,7 @@ const startedInstall = applyProviderHubInstallStart({
   isolated_errors: [],
 }, {}, {
   task: {
-    task_id: "task-1", package_id: hubItem.id, operation: "install", state: "queued", phase: "preflight", progress: 0,
+    task_id: "task-1", package_id: hubItem.id, operation: "install", mutation_target: "fixture", state: "queued", phase: "preflight", progress: 0,
     current_file_progress: 0, downloaded_bytes: 0, total_bytes: 1, message: "queued",
     started_at: "2026-07-20T00:00:00Z", updated_at: "2026-07-20T00:00:00Z", cancellable: true,
     cancel_requested: false, recoverable_actions: [], log_ref: "test",

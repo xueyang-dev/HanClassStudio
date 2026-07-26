@@ -54,8 +54,16 @@ from .models import (
     SafeValidationErrorEnvelope,
     SourceMaterial,
     StateFirstTeacherSummary,
+    VerifiedImageArtifact,
     VideoProviderSettings,
 )
+from .comfyui_teaching_image import (
+    TeachingImageError,
+    TeachingImageRequest,
+    generate_teaching_image,
+)
+from .comfyui_model import ComfyUIModelError, model_generation_guard
+from .comfyui_runtime import ComfyUIRuntimeError
 from .parser import parse_source
 from .source_understanding import OCRPolicy, get_engine_status
 from .providers import ProviderError, provider_capability_catalog
@@ -81,6 +89,8 @@ from .provider_registry import (
 )
 from .provider_hub import (
     OnlineProviderConfigRequest,
+    ModelMutationConfirmationRequest,
+    ModelOperationConfirmation,
     ProviderHubCatalog,
     ProviderHubError,
     ProviderHubItem,
@@ -93,6 +103,7 @@ from .provider_hub import (
     RuntimeMutationConfirmationRequest,
     RuntimeOperationConfirmation,
     cancel_fixture_install,
+    check_comfyui_generation_package,
     check_local_health,
     comfyui_runtime_directory,
     comfyui_runtime_logs,
@@ -103,9 +114,11 @@ from .provider_hub import (
     get_refresh_task,
     hub_catalog,
     prepare_comfyui_mutation,
+    prepare_comfyui_model_mutation,
     save_online_config,
     set_online_disabled,
     start_comfyui_mutation,
+    start_comfyui_model_mutation,
     start_comfyui_runtime_package,
     start_fixture_install,
     start_refresh,
@@ -1092,7 +1105,12 @@ def _provider_hub_http_error(error: ProviderHubError) -> HTTPException:
         "cancelled": 409,
         "runtime_not_found": 404,
         "runtime_not_installed": 409,
+        "model_not_installed": 409,
+        "model_already_installed": 409,
+        "generation_not_ready": 409,
+        "workflow_not_ready": 409,
         "runtime_identity_mismatch": 409,
+        "model_identity_mismatch": 409,
         "confirmation_invalid": 409,
         "confirmation_expired": 409,
         "confirmation_stale": 409,
@@ -1242,6 +1260,111 @@ def prepare_uninstall_provider_runtime(package_id: str) -> RuntimeOperationConfi
         )
     try:
         return prepare_comfyui_mutation("uninstall")
+    except ProviderHubError as error:
+        raise _provider_hub_http_error(error) from error
+
+
+@app.post(
+    "/api/providers/hub/packages/{package_id}/model/install",
+    response_model=ProviderInstallStartResponse,
+)
+def install_provider_model(package_id: str) -> ProviderInstallStartResponse:
+    if package_id != "hcs.comfyui-runtime":
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "model_not_found", "message": "Model package was not found"},
+        )
+    try:
+        return start_comfyui_model_mutation("install")
+    except ProviderHubError as error:
+        raise _provider_hub_http_error(error) from error
+
+
+@app.post(
+    "/api/providers/hub/packages/{package_id}/model/prepare-repair",
+    response_model=ModelOperationConfirmation,
+)
+def prepare_repair_provider_model(package_id: str) -> ModelOperationConfirmation:
+    if package_id != "hcs.comfyui-runtime":
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "model_not_found", "message": "Model package was not found"},
+        )
+    try:
+        return prepare_comfyui_model_mutation("repair")
+    except ProviderHubError as error:
+        raise _provider_hub_http_error(error) from error
+
+
+@app.post(
+    "/api/providers/hub/packages/{package_id}/model/prepare-uninstall",
+    response_model=ModelOperationConfirmation,
+)
+def prepare_uninstall_provider_model(package_id: str) -> ModelOperationConfirmation:
+    if package_id != "hcs.comfyui-runtime":
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "model_not_found", "message": "Model package was not found"},
+        )
+    try:
+        return prepare_comfyui_model_mutation("uninstall")
+    except ProviderHubError as error:
+        raise _provider_hub_http_error(error) from error
+
+
+@app.post(
+    "/api/providers/hub/packages/{package_id}/model/repair",
+    response_model=ProviderInstallStartResponse,
+)
+def repair_provider_model(
+    package_id: str,
+    request: ModelMutationConfirmationRequest,
+) -> ProviderInstallStartResponse:
+    if package_id != "hcs.comfyui-runtime":
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "model_not_found", "message": "Model package was not found"},
+        )
+    try:
+        return start_comfyui_model_mutation(
+            "repair",
+            confirmation_token=request.confirmation_token,
+            expected_model_identity=request.expected_model_identity,
+        )
+    except ProviderHubError as error:
+        raise _provider_hub_http_error(error) from error
+
+
+@app.post(
+    "/api/providers/hub/packages/{package_id}/model/uninstall",
+    response_model=ProviderInstallStartResponse,
+)
+def uninstall_provider_model(
+    package_id: str,
+    request: ModelMutationConfirmationRequest,
+) -> ProviderInstallStartResponse:
+    if package_id != "hcs.comfyui-runtime":
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "model_not_found", "message": "Model package was not found"},
+        )
+    try:
+        return start_comfyui_model_mutation(
+            "uninstall",
+            confirmation_token=request.confirmation_token,
+            expected_model_identity=request.expected_model_identity,
+        )
+    except ProviderHubError as error:
+        raise _provider_hub_http_error(error) from error
+
+
+@app.post(
+    "/api/providers/hub/packages/{package_id}/generation/health",
+    response_model=ProviderHubItem,
+)
+def check_provider_generation_health(package_id: str) -> dict[str, Any]:
+    try:
+        return check_comfyui_generation_package(package_id).model_dump(mode="json")
     except ProviderHubError as error:
         raise _provider_hub_http_error(error) from error
 
@@ -1686,6 +1809,58 @@ def generate_media(project_id: str, force_regenerate: bool = Query(False), expec
 def read_media_manifest(project_id: str) -> AssetManifest:
     _assert_project(project_id)
     return read_model(project_id, "asset_manifest.json", AssetManifest) or AssetManifest()
+
+
+@app.post(
+    "/api/projects/{project_id}/media/teaching-image",
+    response_model=VerifiedImageArtifact,
+)
+def create_teaching_image(
+    project_id: str,
+    request: TeachingImageRequest,
+    expected_revision: int | None = Query(default=None),
+) -> VerifiedImageArtifact:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", project_id):
+        raise HTTPException(status_code=404, detail="Project not found")
+    root = _assert_project(project_id)
+    try:
+        if root.resolve(strict=True).parent != PROJECTS_DIR.resolve(strict=True):
+            raise HTTPException(status_code=404, detail="Project not found")
+    except OSError as exc:
+        raise HTTPException(status_code=404, detail="Project not found") from exc
+    try:
+        with model_generation_guard():
+            _assert_expected_revision(project_id, expected_revision)
+            artifact = generate_teaching_image(
+                root,
+                request,
+                before_publication=lambda: _assert_expected_revision(
+                    project_id, expected_revision
+                ),
+            )
+            invalidate_downstream(
+                project_id,
+                "media",
+                "A verified local teaching image changed; render, quality, and export are stale.",
+            )
+            clear_stale_state(project_id, stages={"presentation", "media"})
+            bump_project_revision(project_id)
+    except (TeachingImageError, ComfyUIModelError, ComfyUIRuntimeError) as exc:
+        status = {
+            "asset_id_conflict": 409,
+            "generation_timeout": 504,
+            "generation_failed": 502,
+            "runtime_not_ready": 409,
+            "runtime_not_running": 409,
+            "model_not_installed": 409,
+            "generation_not_ready": 409,
+            "workflow_not_ready": 409,
+        }.get(exc.code, 409)
+        raise HTTPException(
+            status_code=status,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    return artifact
 
 
 @app.get("/api/projects/{project_id}/media/review", response_class=HTMLResponse)

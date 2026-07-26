@@ -193,7 +193,7 @@ export interface ProviderInstallLog {
 }
 
 export type ProviderHubStatus = "discovered" | "available" | "not_installed" | "installing" | "installed" | "not_configured" | "configured" | "checking" | "ready" | "degraded" | "incompatible" | "update_available" | "failed" | "disabled" | "unavailable" | "starting" | "runtime_ready" | "stopping" | "stopped" | "crashed" | "repair_required" | "unsupported_modified";
-export type ProviderHubAction = "view_details" | "open_project" | "open_api_application" | "configure" | "delete_configuration" | "test_connection" | "install" | "cancel_install" | "repair" | "check_health" | "disable" | "enable" | "view_logs" | "install_runtime" | "start_runtime" | "stop_runtime" | "force_stop_runtime" | "check_runtime" | "repair_runtime" | "uninstall_runtime" | "view_runtime_logs" | "open_runtime_directory";
+export type ProviderHubAction = "view_details" | "open_project" | "open_api_application" | "configure" | "delete_configuration" | "test_connection" | "install" | "cancel_install" | "repair" | "check_health" | "disable" | "enable" | "view_logs" | "install_runtime" | "start_runtime" | "stop_runtime" | "force_stop_runtime" | "check_runtime" | "repair_runtime" | "uninstall_runtime" | "view_runtime_logs" | "open_runtime_directory" | "install_model" | "repair_model" | "uninstall_model" | "check_generation";
 export type ProviderTrustLevel = "official_verified" | "community_verified" | "discovered_unverified" | "user_added" | "deprecated" | "blocked";
 export type ProviderCompatibility = "compatible" | "compatible_but_slow" | "unsupported" | "unknown";
 
@@ -214,7 +214,7 @@ export interface ProviderCapabilityPackage {
   name: string;
   description: string;
   runtime?: { id: string; name: string; version: string; execution: string } | null;
-  model_packages: Array<{ id: string; name: string; version: string; format: string; safe_format: boolean }>;
+  model_packages: Array<{ id: string; name: string; version: string; format: string; safe_format: boolean; source_revision?: string | null; size_bytes?: number | null; sha256?: string | null; license_name?: string | null }>;
   workflow_packs: Array<{ id: string; name: string; version: string; capabilities: string[] }>;
   healthcheck: string;
 }
@@ -270,6 +270,39 @@ export interface ProviderHubItem {
   runtime_ready: boolean;
   generation_ready: boolean;
   runtime_details?: ProviderRuntimeSnapshot | null;
+  model_details?: ProviderModelSnapshot | null;
+  generation_details?: ProviderGenerationSnapshot | null;
+}
+
+export interface ProviderModelSnapshot {
+  package_id: "hcs.sd15-teaching-illustration-fp16";
+  name: string;
+  version: string;
+  status: "not_installed" | "installing" | "model_ready" | "repair_required" | "failed";
+  installed: boolean;
+  model_ready: boolean;
+  workflow_pack_id: "hcs.teaching-illustration-sd15-core";
+  workflow_version: string;
+  workflow_ready: boolean;
+  model_size: number;
+  model_sha256: string;
+  model_source_revision: string;
+  model_license: string;
+  estimated_download_bytes: number;
+  checked_at?: string | null;
+  technical_error?: { code: string; message: string } | null;
+}
+
+export interface ProviderGenerationSnapshot {
+  schema: "hanclassstudio.local_image_generation_capability.v1";
+  runtime_installed: boolean;
+  runtime_ready: boolean;
+  model_installed: boolean;
+  model_ready: boolean;
+  workflow_ready: boolean;
+  generation_ready: boolean;
+  checked_at: string;
+  technical_error?: { code: string; message: string } | null;
 }
 
 export interface ProviderRuntimeSnapshot {
@@ -287,6 +320,7 @@ export interface ProviderRuntimeSnapshot {
   compatible: boolean;
   available_actions: ProviderHubAction[];
   actual_port?: number | null;
+  process_identity?: string | null;
   estimated_download_bytes: number;
   no_model_message: string;
   modified: boolean;
@@ -332,6 +366,7 @@ export interface ProviderHubInstallTask {
   task_id: string;
   package_id: string;
   operation: "install" | "repair" | "uninstall";
+  mutation_target: "fixture" | "runtime" | "model";
   state: "queued" | "running" | "completed" | "failed" | "cancelled" | "partial";
   phase: string;
   progress: number;
@@ -366,6 +401,23 @@ export interface RuntimeOperationConfirmation {
     preserves_models: true;
     preserves_runtime_data: true;
     preserves_logs: true;
+  };
+  confirmation_token: string;
+  expires_at: string;
+}
+
+export interface ModelOperationConfirmation {
+  summary: {
+    operation: "repair" | "uninstall";
+    package_id: "hcs.sd15-teaching-illustration-fp16";
+    version: string;
+    installation_identity: string;
+    model_sha256: string;
+    tree_identity: string;
+    replaces_model_files: boolean;
+    preserves_runtime: true;
+    preserves_projects: true;
+    preserves_other_models: true;
   };
   confirmation_token: string;
   expires_at: string;

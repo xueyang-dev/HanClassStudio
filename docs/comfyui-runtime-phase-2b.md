@@ -1,8 +1,10 @@
 # Controlled ComfyUI Runtime — Phase 2B
 
 Phase 2B defines a controlled local ComfyUI **Runtime** for HanClassStudio. It is
-infrastructure for a future fixed image Model Package; it is not an image
-generator by itself. The current manifest enables one reviewed experimental
+infrastructure and is not an image generator by itself. Phase 2C now layers one
+fixed Model Package and Workflow Pack on top without changing this Runtime
+contract; see [Controlled ComfyUI Teaching Image — Phase 2C](comfyui-teaching-image-phase-2c.md).
+The current manifest enables one reviewed experimental
 adapter: macOS Apple Silicon on macOS 14 or newer. Other platforms remain
 non-installable.
 
@@ -25,8 +27,9 @@ The invariant exposed in both API and UI is:
 runtime_ready ≠ generation_ready
 ```
 
-`generation_ready` is always `false` in Phase 2B. The card says
-“运行环境可用，但尚未安装图片模型。” and exposes no image-generation action.
+`RuntimeSnapshot.generation_ready` remains always `false`. The Phase 2C
+Provider Hub projection computes its separate capability readiness only after
+the Runtime, exact model, and exact workflow agree.
 
 ## Official source and immutable identity
 
@@ -342,7 +345,9 @@ idempotently.
   390 px, including the absence of a generation button.
 - `test_comfyui_real_opt_in.py` remains skipped in normal CI and must be
   explicitly enabled on a supported macOS host. It exercises the same manifest
-  and code-owned installer, with no model or workflow.
+  and code-owned Runtime installer. The separate Phase 2C opt-in test layers the
+  fixed model/workflow and real generation lifecycle described in the Phase 2C
+  document.
 
 ## Real validation
 

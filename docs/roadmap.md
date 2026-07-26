@@ -95,10 +95,24 @@ Provider Hub local Runtime status:
   reviewed fixed uv/Python artifacts and an 83-entry wheel-only bundle; real
   install/start/check/stop/repair/uninstall validation passed on 2026-07-23;
   Windows/Linux declarations remain contract-only;
-- Provider Hub keeps Runtime readiness separate from generation readiness:
-  no model, workflow, image generation, custom node, ComfyUI Manager, LAN
-  binding, arbitrary repository, or system-driver installation is enabled;
+- Provider Hub keeps Runtime readiness separate from generation readiness;
+  Phase 2C adds exactly one commit-pinned Comfy Org SD 1.5 FP16 SafeTensors
+  Model Package and one digest-pinned seven-core-node teaching illustration
+  Workflow Pack for macOS Apple Silicon;
+- `generation_ready` requires the managed Runtime, exact model, and exact
+  workflow together; a controlled `TeachingImageRequest` can produce one
+  verified PNG with complete Runtime/model/workflow/request/plan provenance and
+  Asset Manifest registration;
+- the real macOS arm64 install/start/generate/stop/repair/restart/revalidate/
+  stop/model-uninstall/Runtime-uninstall lifecycle passed on 2026-07-27
+  Asia/Bangkok; the 512×384 artifact and provenance hashes were verified and
+  project ownership survived cleanup, while prompt adherence remains explicitly
+  teacher-review quality rather than a classroom-readiness claim;
+- no marketplace, arbitrary repository/workflow, custom node, ComfyUI Manager,
+  LoRA, ControlNet, image editing, lesson auto-generation, cloud fallback, LAN
+  binding, system-driver installation, or Windows/Linux model install is enabled;
 - see [Controlled ComfyUI Runtime — Phase 2B](comfyui-runtime-phase-2b.md).
+- see [Controlled ComfyUI Teaching Image — Phase 2C](comfyui-teaching-image-phase-2c.md).
 
 ## Artifact Ownership
 

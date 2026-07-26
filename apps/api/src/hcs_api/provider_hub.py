@@ -49,6 +49,23 @@ from .comfyui_runtime import (
     start_runtime,
     stop_runtime,
 )
+from .comfyui_model import (
+    ComfyUIModelError,
+    ModelOperationConfirmation,
+    ModelOperationSummary,
+    ModelPackageSnapshot,
+    consume_model_operation_confirmation,
+    model_generation_guard,
+    model_snapshot,
+    prepare_model_operation,
+    recover_model_installations,
+    run_model_install,
+    run_model_uninstall,
+)
+from .comfyui_teaching_image import (
+    GenerationCapabilitySnapshot,
+    generation_capability_snapshot,
+)
 from .models import ImageProviderSettings
 from .provider_registry import (
     ProviderRegistryError,
@@ -74,6 +91,7 @@ HubAction = Literal[
     "install_runtime", "start_runtime", "stop_runtime", "force_stop_runtime",
     "check_runtime", "repair_runtime", "uninstall_runtime", "view_runtime_logs",
     "open_runtime_directory",
+    "install_model", "repair_model", "uninstall_model", "check_generation",
 ]
 TrustLevel = Literal[
     "official_verified", "community_verified", "discovered_unverified",
@@ -88,6 +106,7 @@ InstallPhase = Literal[
     "verifying_download", "inspecting_archive", "verifying_extracted_tree",
     "creating_python_environment", "installing_dependencies", "validating_runtime",
     "publishing_runtime", "uninstalling_runtime",
+    "uninstalling_model",
 ]
 ErrorCode = Literal[
     "network_error", "authentication_error", "rate_limited", "invalid_manifest",
@@ -205,6 +224,10 @@ class ModelPackageSpec(BaseModel):
     version: str
     format: str
     safe_format: bool
+    source_revision: str | None = None
+    size_bytes: int | None = None
+    sha256: str | None = None
+    license_name: str | None = None
 
 
 class WorkflowPackSpec(BaseModel):
@@ -281,6 +304,8 @@ class ProviderHubItem(BaseModel):
     runtime_ready: bool = False
     generation_ready: bool = False
     runtime_details: RuntimeSnapshot | None = None
+    model_details: ModelPackageSnapshot | None = None
+    generation_details: GenerationCapabilitySnapshot | None = None
 
 
 class ProviderHubCatalog(BaseModel):
@@ -324,6 +349,7 @@ class ProviderInstallTask(BaseModel):
     task_id: str
     package_id: str
     operation: Literal["install", "repair", "uninstall"] = "install"
+    mutation_target: Literal["fixture", "runtime", "model"] = "fixture"
     state: TaskState = "queued"
     phase: InstallPhase = "preflight"
     progress: int = Field(default=0, ge=0, le=100)
@@ -367,6 +393,16 @@ class RuntimeMutationConfirmationRequest(BaseModel):
     confirmation_token: str = Field(pattern=r"^[0-9a-f]{64}$")
     expected_runtime_identity: str = Field(pattern=r"^[0-9a-f]{64}$")
     preserve_models: Literal[True] = True
+
+
+class ModelMutationConfirmationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirmation_token: str = Field(pattern=r"^[0-9a-f]{64}$")
+    expected_model_identity: str = Field(pattern=r"^[0-9a-f]{64}$")
+    preserve_runtime: Literal[True] = True
+    preserve_projects: Literal[True] = True
+    preserve_other_models: Literal[True] = True
 
 
 def _normalize_online_model(value: str) -> str:
@@ -649,33 +685,61 @@ def _local_package_item(hardware: HardwareCapability) -> ProviderHubItem:
 def _comfyui_package_item(hardware: HardwareCapability) -> ProviderHubItem:
     try:
         snapshot = runtime_snapshot()
+        model = model_snapshot()
+        generation = generation_capability_snapshot()
         latest = latest_install_task(_COMFYUI_PACKAGE_ID, recover_interrupted=True)
         mutating = bool(latest and latest.state in {"queued", "running"})
-        status: HubStatus = "installing" if mutating else snapshot.status
+        status: HubStatus
+        if mutating:
+            status = "installing"
+        elif generation.generation_ready:
+            status = "ready"
+        else:
+            status = snapshot.status
         actions: list[HubAction]
         if mutating:
             actions = ["cancel_install", "view_runtime_logs"]
         else:
             actions = list(snapshot.available_actions)
+            runtime_stopped = snapshot.actual_port is None and snapshot.status not in {
+                "starting",
+                "runtime_ready",
+                "stopping",
+            }
+            if runtime_stopped and snapshot.installed and not model.installed:
+                actions.append("install_model")
+            elif runtime_stopped and model.installed:
+                if snapshot.installed:
+                    actions.append("repair_model")
+                actions.append("uninstall_model")
+            if snapshot.runtime_ready and model.model_ready:
+                actions.append("check_generation")
         compatible: Compatibility = hardware.status
         if not snapshot.compatible:
             compatible = "unsupported"
         return ProviderHubItem(
             id=_COMFYUI_PACKAGE_ID,
             provider_id="comfyui_runtime",
-            name="ComfyUI 本地运行环境",
-            description="为本地 AI 图片模型提供运行基础；安装后仍需另行安装图片模型。",
+            name="ComfyUI 本地教学图片",
+            description="固定 Runtime、Stable Diffusion v1.5 FP16 模型与官方核心节点教学插图工作流。",
             provider_type="offline",
-            capabilities=["local_image_runtime"],
+            capabilities=[
+                "local_image_runtime",
+                "teaching_illustration",
+                "vocabulary_image",
+                "classroom_scene",
+            ],
             trust_level="official_verified",
             registry_source="builtin",
             status=status,
             installed=snapshot.installed,
-            configured=snapshot.installed,
-            ready=False,
+            configured=snapshot.installed and model.installed,
+            ready=generation.generation_ready,
             runtime_ready=snapshot.runtime_ready,
-            generation_ready=False,
+            generation_ready=generation.generation_ready,
             runtime_details=snapshot,
+            model_details=model,
+            generation_details=generation,
             compatible=compatible,
             available_actions=actions,
             recommended=True,
@@ -690,37 +754,79 @@ def _comfyui_package_item(hardware: HardwareCapability) -> ProviderHubItem:
             source_links=SourceLinks(
                 official_website_url="https://www.comfy.org/",
                 project_url="https://github.com/Comfy-Org/ComfyUI",
+                model_url=(
+                    "https://huggingface.co/Comfy-Org/stable-diffusion-v1-5-archive/"
+                    "blob/4fddeb7f9096623f1b77f4708feb96126a08a0cf/"
+                    "v1-5-pruned-emaonly-fp16.safetensors"
+                ),
                 license_url="https://github.com/Comfy-Org/ComfyUI/blob/700821e1364eaab0e8f21c538a2131719fec57bf/LICENSE",
             ),
             license=LicenseInfo(
-                name="GPL-3.0-only",
-                url="https://github.com/Comfy-Org/ComfyUI/blob/700821e1364eaab0e8f21c538a2131719fec57bf/LICENSE",
+                name="GPL-3.0-only（Runtime）+ CreativeML Open RAIL-M（模型）",
+                url=(
+                    "https://huggingface.co/spaces/CompVis/stable-diffusion-license/"
+                    "blob/14d42d09bffd871b1666a084fc954a50cff72ac0/license.txt"
+                ),
                 redistribution_allowed=True,
                 clear=True,
             ),
             capability_package=CapabilityPackageSpec(
                 id=_COMFYUI_PACKAGE_ID,
-                name="ComfyUI 本地运行环境",
-                description="固定官方源码、隔离依赖、loopback 进程和真实 API 健康检查。",
+                name="ComfyUI 本地教学图片",
+                description="一个固定 Runtime、一个固定模型包和一个固定官方核心节点工作流。",
                 runtime=RuntimeSpec(
                     id="comfyui",
                     name="ComfyUI",
                     version=snapshot.version,
                     execution="managed_loopback_process",
                 ),
-                model_packages=[],
-                workflow_packs=[],
-                healthcheck="managed process ownership + /system_stats + /object_info + pristine custom_nodes",
+                model_packages=[
+                    ModelPackageSpec(
+                        id=model.package_id,
+                        name=model.name,
+                        version=model.version,
+                        format="safetensors",
+                        safe_format=True,
+                        source_revision=model.model_source_revision,
+                        size_bytes=model.model_size,
+                        sha256=model.model_sha256,
+                        license_name=model.model_license,
+                    )
+                ],
+                workflow_packs=[
+                    WorkflowPackSpec(
+                        id=model.workflow_pack_id,
+                        name="Stable Diffusion v1.5 教学插图核心工作流",
+                        version=model.workflow_version,
+                        capabilities=[
+                            "teaching_illustration",
+                            "vocabulary_image",
+                            "classroom_scene",
+                        ],
+                    )
+                ],
+                healthcheck=(
+                    "Runtime ownership + exact model SHA/SafeTensors + fixed workflow digest "
+                    "+ seven core nodes + checkpoint inventory"
+                ),
             ),
-            technical_error=snapshot.technical_error,
-            last_health_check_at=(snapshot.last_health.checked_at if snapshot.last_health else None),
+            technical_error=generation.technical_error or model.technical_error or snapshot.technical_error,
+            last_health_check_at=(
+                generation.checked_at
+                if generation.generation_ready
+                else (snapshot.last_health.checked_at if snapshot.last_health else model.checked_at)
+            ),
         )
-    except (ComfyUIRuntimeError, ComfyUIArchiveError) as exc:
+    except (
+        ComfyUIRuntimeError,
+        ComfyUIArchiveError,
+        ComfyUIModelError,
+    ) as exc:
         return ProviderHubItem(
             id=_COMFYUI_PACKAGE_ID,
             provider_id="comfyui_runtime",
-            name="ComfyUI 本地运行环境",
-            description="为本地 AI 图片模型提供运行基础；当前受控 Runtime manifest 无法验证。",
+            name="ComfyUI 本地教学图片",
+            description="固定 Runtime、模型或工作流合同当前无法验证。",
             provider_type="offline",
             capabilities=["local_image_runtime"],
             trust_level="official_verified",
@@ -1019,26 +1125,55 @@ def latest_install_task(package_id: str, *, recover_interrupted: bool = False) -
     task = max(tasks, key=lambda item: item.started_at)
     if recover_interrupted and task.state in {"queued", "running"} and task.task_id not in _install_threads:
         if package_id == _COMFYUI_PACKAGE_ID:
-            try:
-                recover_comfyui_installations()
-                snapshot = runtime_snapshot(recover=False)
-                transaction_phase = runtime_transaction_phase(task.task_id)
-                completed = transaction_phase == "completed" or (
-                    task.operation == "uninstall"
-                    and transaction_phase is None
-                    and not snapshot.installed
-                )
-            except (ComfyUIRuntimeError, ComfyUIArchiveError):
-                completed = False
+            if task.mutation_target == "model":
+                try:
+                    recovery = recover_model_installations()
+                    snapshot_model = model_snapshot(recover=False)
+                    completed = (
+                        ("completed" in recovery or "published_state_committed" in recovery)
+                        and task.operation != "uninstall"
+                        and snapshot_model.model_ready
+                    ) or (
+                        ("uninstall_completed" in recovery or "completed" in recovery)
+                        and task.operation == "uninstall"
+                        and not snapshot_model.installed
+                    )
+                except ComfyUIModelError:
+                    completed = False
+            else:
+                try:
+                    recover_comfyui_installations()
+                    snapshot = runtime_snapshot(recover=False)
+                    transaction_phase = runtime_transaction_phase(task.task_id)
+                    completed = transaction_phase == "completed" or (
+                        task.operation == "uninstall"
+                        and transaction_phase is None
+                        and not snapshot.installed
+                    )
+                except (ComfyUIRuntimeError, ComfyUIArchiveError):
+                    completed = False
             if completed:
                 task.state, task.phase, task.progress = "completed", "completed", 100
-                task.message = "中断的 Runtime 事务已恢复完成"
+                task.message = (
+                    "中断的模型事务已恢复完成"
+                    if task.mutation_target == "model"
+                    else "中断的 Runtime 事务已恢复完成"
+                )
                 task.error = None
                 task.recoverable_actions = []
             else:
                 task.state, task.phase = "failed", "failed"
-                task.error = {"code": "installation_failed", "message": "Runtime mutation was interrupted and safely recovered."}
-                task.recoverable_actions = ["repair_runtime"]
+                task.error = {
+                    "code": "installation_failed",
+                    "message": (
+                        "Model mutation was interrupted and safely recovered."
+                        if task.mutation_target == "model"
+                        else "Runtime mutation was interrupted and safely recovered."
+                    ),
+                }
+                task.recoverable_actions = [
+                    "repair_model" if task.mutation_target == "model" else "repair_runtime"
+                ]
         else:
             task.state, task.phase = "failed", "failed"
             task.error = {"code": "installation_failed", "message": "Installation was interrupted; start again."}
@@ -1071,7 +1206,17 @@ def _update_install_task(task_id: str, *, state: TaskState | None = None, phase:
     if task.state in {"completed", "failed", "cancelled"}:
         task.finished_at = task.updated_at
         task.cancellable = False
-        task.recoverable_actions = ["repair"] if task.state == "failed" else []
+        task.recoverable_actions = (
+            [
+                "repair_model"
+                if task.mutation_target == "model"
+                else "repair_runtime"
+                if task.mutation_target == "runtime"
+                else "repair"
+            ]
+            if task.state == "failed"
+            else []
+        )
     _save_install_task(task)
     return task
 
@@ -1338,6 +1483,7 @@ def start_comfyui_mutation(
             task_id=uuid.uuid4().hex,
             package_id=_COMFYUI_PACKAGE_ID,
             operation=operation,
+            mutation_target="runtime",
             state="queued",
             phase="preflight",
             message=messages[operation],
@@ -1351,6 +1497,161 @@ def start_comfyui_mutation(
             args=(task.task_id, confirmation),
             daemon=True,
             name=f"hcs-comfyui-{operation}-{task.task_id[:8]}",
+        )
+        _install_threads[task.task_id] = thread
+        provider = _comfyui_package_item(detect_hardware())
+        thread.start()
+        return ProviderInstallStartResponse(task=task, provider=provider)
+
+
+def _run_comfyui_model_mutation(
+    task_id: str,
+    confirmation: ModelOperationSummary | None = None,
+) -> None:
+    task = get_install_task(task_id)
+
+    def cancel() -> None:
+        if task_id in _cancelled_tasks:
+            raise ComfyUIModelError("cancelled", "Model installation was cancelled")
+
+    def progress(
+        phase: str,
+        percent: int,
+        message: str,
+        current: int | None,
+        total: int | None,
+    ) -> None:
+        kwargs: dict[str, Any] = {
+            "state": "running",
+            "phase": phase,
+            "progress": percent,
+            "message": message,
+        }
+        if current is not None:
+            kwargs["downloaded_bytes"] = current
+        if total is not None:
+            kwargs["total_bytes"] = total
+            kwargs["current_file_progress"] = (
+                int(current * 100 / total) if current is not None and total else 0
+            )
+        _update_install_task(task_id, **kwargs)
+        cancel()
+
+    try:
+        if task.operation == "uninstall":
+            run_model_uninstall(
+                task_id,
+                progress=progress,
+                cancel=cancel,
+                confirmation=confirmation,
+            )
+            message = "固定教学图片模型已卸载；Runtime 与项目数据均已保留"
+        else:
+            run_model_install(
+                task_id,
+                operation=task.operation,
+                progress=progress,
+                cancel=cancel,
+                confirmation=confirmation,
+            )
+            message = "固定教学图片模型与工作流已验证；启动 Runtime 后可生成"
+        _update_install_task(
+            task_id,
+            state="completed",
+            phase="completed",
+            progress=100,
+            current_file_progress=100,
+            message=message,
+        )
+    except ComfyUIModelError as exc:
+        state: TaskState = "cancelled" if exc.code == "cancelled" else "failed"
+        phase: InstallPhase = "cancelled" if exc.code == "cancelled" else "failed"
+        _update_install_task(
+            task_id,
+            state=state,
+            phase=phase,
+            message=exc.message,
+            error={"code": exc.code, "message": exc.message},
+        )
+    except Exception:
+        _update_install_task(
+            task_id,
+            state="failed",
+            phase="failed",
+            message="Model mutation failed unexpectedly",
+            error={"code": "internal_error", "message": "Model mutation failed unexpectedly"},
+        )
+    finally:
+        with _install_lock:
+            _install_threads.pop(task_id, None)
+            _cancelled_tasks.discard(task_id)
+
+
+def prepare_comfyui_model_mutation(
+    operation: Literal["repair", "uninstall"],
+) -> ModelOperationConfirmation:
+    try:
+        return prepare_model_operation(operation)
+    except ComfyUIModelError as exc:
+        raise ProviderHubError(exc.code, exc.message) from exc
+
+
+def start_comfyui_model_mutation(
+    operation: Literal["install", "repair", "uninstall"],
+    *,
+    confirmation_token: str | None = None,
+    expected_model_identity: str | None = None,
+) -> ProviderInstallStartResponse:
+    with _install_lock:
+        active = latest_install_task(_COMFYUI_PACKAGE_ID)
+        if active and active.state in {"queued", "running"} and active.task_id in _install_threads:
+            raise ProviderHubError("task_conflict", "A ComfyUI package mutation is already running")
+        runtime = runtime_snapshot()
+        model = model_snapshot()
+        if operation == "install":
+            if not runtime.installed:
+                raise ProviderHubError("runtime_not_installed", "Install the fixed Runtime first")
+            if model.installed:
+                raise ProviderHubError("task_conflict", "The fixed model is already installed; use repair")
+        elif not model.installed:
+            raise ProviderHubError("model_not_installed", "The fixed teaching image model is not installed")
+        confirmation: ModelOperationSummary | None = None
+        if operation in {"repair", "uninstall"}:
+            if not confirmation_token or not expected_model_identity:
+                raise ProviderHubError(
+                    "confirmation_invalid", "A backend model confirmation is required"
+                )
+            try:
+                confirmation = consume_model_operation_confirmation(
+                    operation,
+                    confirmation_token,
+                    expected_model_identity,
+                )
+            except ComfyUIModelError as exc:
+                raise ProviderHubError(exc.code, exc.message) from exc
+        now = _iso()
+        task = ProviderInstallTask(
+            task_id=uuid.uuid4().hex,
+            package_id=_COMFYUI_PACKAGE_ID,
+            operation=operation,
+            mutation_target="model",
+            state="queued",
+            phase="preflight",
+            message={
+                "install": "固定教学图片模型安装任务已排队",
+                "repair": "固定教学图片模型修复任务已排队",
+                "uninstall": "固定教学图片模型卸载任务已排队",
+            }[operation],
+            started_at=now,
+            updated_at=now,
+            log_ref="provider-hub-model:comfyui-sd15",
+        )
+        _save_install_task(task)
+        thread = threading.Thread(
+            target=_run_comfyui_model_mutation,
+            args=(task.task_id, confirmation),
+            daemon=True,
+            name=f"hcs-comfyui-model-{operation}-{task.task_id[:8]}",
         )
         _install_threads[task.task_id] = thread
         provider = _comfyui_package_item(detect_hardware())
@@ -1421,11 +1722,27 @@ def check_local_health(package_id: str) -> ProviderHubItem:
     return _local_package_item(detect_hardware())
 
 
+def check_comfyui_generation_package(package_id: str) -> ProviderHubItem:
+    if package_id != _COMFYUI_PACKAGE_ID:
+        raise ProviderHubError("runtime_not_found", "Runtime package was not found")
+    capability = generation_capability_snapshot(deep=True)
+    if not capability.generation_ready:
+        error = capability.technical_error or {
+            "code": "generation_not_ready",
+            "message": "Runtime, model, and workflow are not jointly ready",
+        }
+        raise ProviderHubError(error["code"], error["message"])
+    return _comfyui_package_item(detect_hardware())
+
+
 def start_comfyui_runtime_package(package_id: str) -> ProviderHubItem:
     if package_id != _COMFYUI_PACKAGE_ID:
         raise ProviderHubError("runtime_not_found", "Runtime package was not found")
     try:
-        start_runtime()
+        with model_generation_guard():
+            start_runtime()
+            if model_snapshot().model_ready:
+                generation_capability_snapshot(deep=True)
     except ComfyUIRuntimeError as exc:
         raise ProviderHubError(exc.code, exc.message) from exc
     return _comfyui_package_item(detect_hardware())
@@ -1435,7 +1752,8 @@ def stop_comfyui_runtime_package(package_id: str, *, force: bool = False) -> Pro
     if package_id != _COMFYUI_PACKAGE_ID:
         raise ProviderHubError("runtime_not_found", "Runtime package was not found")
     try:
-        stop_runtime(force=force)
+        with model_generation_guard():
+            stop_runtime(force=force)
     except ComfyUIRuntimeError as exc:
         raise ProviderHubError(exc.code, exc.message) from exc
     return _comfyui_package_item(detect_hardware())
