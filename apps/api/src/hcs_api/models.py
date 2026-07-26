@@ -695,6 +695,68 @@ class GeneratedVideoAssetRecord(BaseModel):
     registered_at: str = Field(default_factory=utc_now_iso)
 
 
+class TeachingImageProvenance(BaseModel):
+    """Pinned identities and controlled inputs for one local teaching image."""
+
+    model_config = ConfigDict(
+        extra="forbid", populate_by_name=True, serialize_by_alias=True
+    )
+
+    schema_: Literal["hanclassstudio.teaching_image_provenance.v1"] = Field(
+        default="hanclassstudio.teaching_image_provenance.v1", alias="schema"
+    )
+    runtime_id: Literal["comfyui"] = "comfyui"
+    runtime_version: str
+    runtime_source_commit: str = Field(pattern=r"^[0-9a-f]{40}$")
+    runtime_installation_identity: str = Field(pattern=r"^[0-9a-f]{64}$")
+    model_package_id: str
+    model_version: str
+    model_manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    model_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    model_installation_identity: str = Field(pattern=r"^[0-9a-f]{64}$")
+    workflow_pack_id: str
+    workflow_version: str
+    workflow_pack_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    request_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    execution_plan_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    prompt_profile_id: str
+    positive_prompt: str
+    negative_prompt: str
+    seed: int = Field(ge=0, le=2**63 - 1)
+    steps: int = Field(gt=0, le=100)
+    cfg: float = Field(gt=0, le=30)
+    sampler_name: str
+    scheduler: str
+    denoise: float = Field(gt=0, le=1)
+    prompt_id: str
+    source_trace: list[str] = Field(default_factory=list)
+    generated_at: str = Field(default_factory=utc_now_iso)
+
+
+class VerifiedImageArtifact(BaseModel):
+    """Verified local PNG registered as a project-owned teaching asset."""
+
+    model_config = ConfigDict(
+        extra="forbid", populate_by_name=True, serialize_by_alias=True
+    )
+
+    schema_: Literal["hanclassstudio.verified_image_artifact.v1"] = Field(
+        default="hanclassstudio.verified_image_artifact.v1", alias="schema"
+    )
+    artifact_id: str = Field(pattern=r"^img-[0-9a-f]{24}$")
+    asset_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$")
+    path: str
+    mime_type: Literal["image/png"] = "image/png"
+    width: int = Field(gt=0, le=4096)
+    height: int = Field(gt=0, le=4096)
+    size_bytes: int = Field(gt=0, le=32 * 1024**2)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    provenance_ref: str
+    provenance_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    provenance: TeachingImageProvenance
+    registered_at: str = Field(default_factory=utc_now_iso)
+
+
 VideoGenerationFailureCode = Literal[
     "approval_required",
     "approval_stale",
@@ -746,6 +808,7 @@ class AssetFile(BaseModel):
     request_fingerprint: str | None = None
     presentation_theme_id: str | None = None
     presentation_theme_version: str | None = None
+    verified_image_artifact: VerifiedImageArtifact | None = None
     video_artifact: VideoArtifactRecord | None = None
     video_generation: GeneratedVideoAssetRecord | None = None
 

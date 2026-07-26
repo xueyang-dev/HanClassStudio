@@ -1,0 +1,80 @@
+{
+  "schema": "hanclassstudio.comfyui_workflow_pack.v1",
+  "pack_id": "hcs.teaching-illustration-sd15-core",
+  "name": "Stable Diffusion v1.5 教学插图核心工作流",
+  "version": "1.0.0",
+  "runtime": {
+    "runtime_id": "comfyui",
+    "version": "0.28.0",
+    "source_commit": "700821e1364eaab0e8f21c538a2131719fec57bf"
+  },
+  "model_package_id": "hcs.sd15-teaching-illustration-fp16",
+  "capabilities": [
+    "teaching_illustration",
+    "vocabulary_image",
+    "classroom_scene"
+  ],
+  "nodes": [
+    {
+      "id": "checkpoint",
+      "class_type": "CheckpointLoaderSimple"
+    },
+    {
+      "id": "positive",
+      "class_type": "CLIPTextEncode"
+    },
+    {
+      "id": "negative",
+      "class_type": "CLIPTextEncode"
+    },
+    {
+      "id": "latent",
+      "class_type": "EmptyLatentImage"
+    },
+    {
+      "id": "sampler",
+      "class_type": "KSampler"
+    },
+    {
+      "id": "decode",
+      "class_type": "VAEDecode"
+    },
+    {
+      "id": "save",
+      "class_type": "SaveImage"
+    }
+  ],
+  "sampling": {
+    "steps": 20,
+    "cfg": 7.0,
+    "sampler_name": "euler",
+    "scheduler": "normal",
+    "denoise": 1.0,
+    "batch_size": 1
+  },
+  "dimensions": {
+    "1:1": [
+      512,
+      512
+    ],
+    "4:3": [
+      512,
+      384
+    ],
+    "16:9": [
+      512,
+      288
+    ]
+  },
+  "prompt_profile": {
+    "id": "soft-flat-educational-v1",
+    "positive_prefix": "soft flat educational illustration for an international Chinese language classroom",
+    "positive_suffix": "warm calm mood, culturally respectful, simple uncluttered background, one unmistakable central action, clear high contrast shapes, age-appropriate, no written text",
+    "negative": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+  },
+  "output": {
+    "mime_type": "image/png",
+    "maximum_bytes": 16777216,
+    "reject_text_metadata": true
+  }
+}

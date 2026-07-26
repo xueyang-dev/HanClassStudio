@@ -426,6 +426,7 @@ class RuntimeSnapshot(_StrictModel):
     compatible: bool
     available_actions: list[RuntimeAction]
     actual_port: int | None = None
+    process_identity: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     estimated_download_bytes: int
     no_model_message: str = "运行环境可用，但尚未安装图片模型。"
     modified: bool = False
@@ -1040,6 +1041,7 @@ def _download_exact_artifact(
     checksum_error_code: str,
     require_content_length: bool = True,
     managed_root_identity: RuntimeDirectoryIdentity | None = None,
+    max_download_seconds: int = _MAX_DOWNLOAD_SECONDS,
 ) -> None:
     current_url = source_url
     response: http.client.HTTPResponse | None = None
@@ -1105,7 +1107,7 @@ def _download_exact_artifact(
                     with os.fdopen(fd, "wb", closefd=False) as output:
                         while True:
                             cancel()
-                            if time.monotonic() - started > _MAX_DOWNLOAD_SECONDS:
+                            if time.monotonic() - started > max_download_seconds:
                                 raise ComfyUIRuntimeError(
                                     "download_failed", "Pinned artifact download timed out"
                                 )
@@ -2899,6 +2901,12 @@ def _installation_identity(record: RuntimeInstallationRecord) -> str:
     ).hexdigest()
 
 
+def runtime_installation_identity() -> str:
+    """Return the identity of the currently verified managed Runtime tree."""
+    manifest = _runtime_manifest()
+    return _installation_identity(RUNTIME_VALIDATOR(_version_root(manifest), manifest))
+
+
 def _expected_runtime_argv(manifest: ComfyUIRuntimeManifest, port: int, nonce: str) -> list[str]:
     version = _version_root(manifest)
     data = _runtime_data_root()
@@ -3882,6 +3890,25 @@ def runtime_snapshot(*, recover: bool = True) -> RuntimeSnapshot:
         compatible=enabled,
         available_actions=actions,
         actual_port=process.ownership.port if process and _process_alive(process.ownership.pid) else None,
+        process_identity=(
+            hashlib.sha256(
+                json.dumps(
+                    {
+                        "pid": process.ownership.pid,
+                        "process_start_token": process.ownership.process_start_token,
+                        "nonce": process.ownership.nonce,
+                        "expected_argv_sha256": process.ownership.expected_argv_sha256,
+                        "installation_identity_sha256": (
+                            process.ownership.installation_identity_sha256
+                        ),
+                    },
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode()
+            ).hexdigest()
+            if process and _process_alive(process.ownership.pid)
+            else None
+        ),
         estimated_download_bytes=_estimated_download_bytes(manifest),
         modified=modified,
         last_health=last_health,

@@ -1,0 +1,68 @@
+{
+  "schema": "hanclassstudio.comfyui_model_package.v1",
+  "package_id": "hcs.sd15-teaching-illustration-fp16",
+  "model_id": "stable-diffusion-v1-5",
+  "name": "Stable Diffusion v1.5 FP16 教学插图模型",
+  "version": "1.5-fp16-emaonly",
+  "publisher": "Stability AI, RunwayML and CompVis; archived by Comfy Org",
+  "source": {
+    "repository_url": "https://huggingface.co/Comfy-Org/stable-diffusion-v1-5-archive",
+    "revision": "4fddeb7f9096623f1b77f4708feb96126a08a0cf",
+    "file_url": "https://huggingface.co/Comfy-Org/stable-diffusion-v1-5-archive/resolve/4fddeb7f9096623f1b77f4708feb96126a08a0cf/v1-5-pruned-emaonly-fp16.safetensors",
+    "file_name": "v1-5-pruned-emaonly-fp16.safetensors",
+    "installed_file_name": "hcs-sd-v1-5-pruned-emaonly-fp16.safetensors",
+    "size": 2132696762,
+    "sha256": "e9476a13728cd75d8279f6ec8bad753a66a1957ca375a1464dc63b37db6e3916",
+    "xet_hash": "908c39bfdfec888e295ba04e974b6342f3c15776760edd46838240a8d455525d",
+    "uploaded_at": "2024-08-29",
+    "allowed_redirect_hosts": [
+      "us.aws.cdn.hf.co",
+      "cdn-lfs.huggingface.co",
+      "cdn-lfs-us-1.huggingface.co",
+      "cas-bridge.xethub.hf.co"
+    ]
+  },
+  "license": {
+    "spdx": "LicenseRef-CreativeML-OpenRAIL-M",
+    "name": "CreativeML Open RAIL-M",
+    "source_revision": "14d42d09bffd871b1666a084fc954a50cff72ac0",
+    "url": "https://huggingface.co/spaces/CompVis/stable-diffusion-license/blob/14d42d09bffd871b1666a084fc954a50cff72ac0/license.txt",
+    "text_url": "https://huggingface.co/spaces/CompVis/stable-diffusion-license/raw/14d42d09bffd871b1666a084fc954a50cff72ac0/license.txt",
+    "installed_file_name": "CreativeML-OpenRAIL-M.txt",
+    "size": 14385,
+    "sha256": "be351ebe7ac01bcdbb018639aadcfd38f136b7dc3f2a3d4d3a24db51d1b210ef",
+    "redistribution_review": "approved_with_attribution_notice_and_use_restrictions"
+  },
+  "safetensors": {
+    "header_size": 201982,
+    "tensor_count": 1145,
+    "allowed_dtypes": [
+      "F16"
+    ],
+    "architecture": "stable-diffusion-v1",
+    "resolution": "512x512",
+    "format": "pt"
+  },
+  "runtime": {
+    "runtime_id": "comfyui",
+    "version": "0.28.0",
+    "source_commit": "700821e1364eaab0e8f21c538a2131719fec57bf",
+    "checkpoint_directory": "checkpoints"
+  },
+  "platforms": [
+    {
+      "operating_system": "macos",
+      "architecture": "arm64",
+      "minimum_os_version": "14.0",
+      "support": "experimental",
+      "install_enabled": true,
+      "minimum_memory_mb": 16384,
+      "minimum_free_disk_bytes": 5368709120
+    }
+  ],
+  "capabilities": [
+    "teaching_illustration",
+    "vocabulary_image",
+    "classroom_scene"
+  ]
+}
