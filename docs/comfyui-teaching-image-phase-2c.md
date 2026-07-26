@@ -198,7 +198,10 @@ registered in `assets/data/asset_manifest.json`. Image and provenance files are
 removed if registration fails. Generation, fresh bounded Manifest read,
 registration, and optimistic revision check share the model-mutation lock, so
 concurrent requests cannot overwrite each other's entries and repair/uninstall
-cannot overlap an executing generation. This endpoint does not update lesson
+cannot overlap an executing generation. The Manifest read and optimistic
+revision check are repeated after the long-running provider execution and again
+immediately before publication, so a completed concurrent project mutation is
+rejected instead of being overwritten. This endpoint does not update lesson
 content, accept the image for the teacher, render, export, or bypass a quality
 gate.
 
@@ -235,17 +238,17 @@ The lifecycle passed on a 16 GB Apple Silicon machine running macOS 26.5.2:
 | --- | --- |
 | Strict upstream model download | 2,132,696,762 bytes and SHA-256 `e9476a13728cd75d8279f6ec8bad753a66a1957ca375a1464dc63b37db6e3916` verified |
 | SafeTensors inspection | 201,982-byte header, 1,145 F16 tensors including valid rank-0 tensors, metadata and contiguous offsets verified |
-| Runtime install | 200.609 s |
-| Model install / post-generation repair | 3.104 s / 2.918 s from the separately re-hashed ignored validation cache |
-| Runtime start | 68.203 s initially; 7.420 s after repair, managed loopback port `8188` |
+| Runtime install | 187.888 s |
+| Model install / post-generation repair | 1.863 s / 2.842 s from the separately re-hashed ignored validation cache |
+| Runtime start | 56.910 s initially; 7.453 s after repair, managed loopback port `8188` |
 | Joint capability | Runtime, model, workflow, core nodes, and checkpoint inventory all ready; `generation_ready=true` |
 | Post-repair joint capability | Second live check passed with all four readiness facts true before final stop |
-| Real generation | 24.343 s, one 512×384 RGB PNG, 341,808 bytes |
+| Real generation | 24.223 s, one 512×384 RGB PNG, 341,808 bytes |
 | Image SHA-256 | `834306448582d195bb96f96fa2513b30f560bcf995108b886c687fcc843c6de0` |
-| Provenance SHA-256 | `5890c694a944329d3e68c926708acde4638c1f5aa334d5bb31d6828b37aeda4b` |
+| Provenance SHA-256 | `16b13b8924c764850ca62387b922b5cdc94503dc60d166383ccb3438915425f6` |
 | Registration | `VerifiedImageArtifact` `img-52f57fda24abf00f3e08b9bb` nested in the project Asset Manifest as `pending_review` |
 | Cleanup | Model removed, Runtime removed, project image preserved |
-| Total opt-in gate | `1 passed in 327.35s` |
+| Total opt-in gate | `1 passed in 301.86s` |
 
 The first live inspection also found that the upstream file contains legal
 SafeTensors rank-0 tensors (`shape: []`). The validator initially rejected them

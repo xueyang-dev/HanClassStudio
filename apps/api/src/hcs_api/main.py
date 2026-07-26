@@ -1831,7 +1831,13 @@ def create_teaching_image(
     try:
         with model_generation_guard():
             _assert_expected_revision(project_id, expected_revision)
-            artifact = generate_teaching_image(root, request)
+            artifact = generate_teaching_image(
+                root,
+                request,
+                before_publication=lambda: _assert_expected_revision(
+                    project_id, expected_revision
+                ),
+            )
             invalidate_downstream(
                 project_id,
                 "media",

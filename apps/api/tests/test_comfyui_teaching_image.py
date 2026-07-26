@@ -782,3 +782,38 @@ def test_teaching_image_api_serializes_expected_revision_with_generation(
     assert stale.value.detail["code"] == "project_revision_conflict"
     assert calls == 1
     assert storage.project_revision("phase2c-revision") == 1
+
+
+def test_teaching_image_api_rechecks_revision_after_long_execution(
+    tmp_path: Path, monkeypatch
+) -> None:
+    runtime = tmp_path / "runtime"
+    monkeypatch.setattr(storage, "RUNTIME_DIR", runtime)
+    monkeypatch.setattr(storage, "PROJECTS_DIR", runtime / "projects")
+    monkeypatch.setattr(storage, "CONFIG_DIR", runtime / "config")
+    monkeypatch.setattr(main, "PROJECTS_DIR", runtime / "projects")
+    project = storage.ensure_project("phase2c-late-revision")
+    workflow = load_workflow_pack()
+    record = _record()
+    _ready_runtime(monkeypatch)
+    monkeypatch.setattr(
+        images, "_require_generation_context", lambda: (8188, record, workflow)
+    )
+    monkeypatch.setattr(
+        images, "_revalidate_generation_context", lambda _plan: None
+    )
+
+    def concurrent_project_mutation(_plan, _port, _maximum):
+        storage.bump_project_revision("phase2c-late-revision")
+        return _png(), "77777777-7777-4777-8777-777777777777"
+
+    monkeypatch.setattr(images, "IMAGE_EXECUTOR", concurrent_project_mutation)
+    response = TestClient(app).post(
+        "/api/projects/phase2c-late-revision/media/teaching-image?expected_revision=0",
+        json=_request().model_dump(mode="json", by_alias=True),
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "project_revision_conflict"
+    assert storage.project_revision("phase2c-late-revision") == 1
+    assert not (project / "assets/data/asset_manifest.json").exists()
+    assert list((project / "assets/images").glob("*.png")) == []

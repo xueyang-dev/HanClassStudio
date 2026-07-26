@@ -846,6 +846,22 @@ def _read_project_manifest(project_root: Path) -> AssetManifest:
         os.close(fd)
 
 
+def _assert_asset_id_available(manifest: AssetManifest, asset_id: str) -> None:
+    if any(
+        asset.id == asset_id
+        for assets in (
+            manifest.images,
+            manifest.audio,
+            manifest.video,
+            manifest.fonts,
+        )
+        for asset in assets
+    ):
+        raise TeachingImageError(
+            "asset_id_conflict", "Asset Manifest already contains this asset id"
+        )
+
+
 def _revalidate_generation_context(plan: CompiledTeachingImagePlan) -> None:
     """Reject output if any approved execution identity changed while it ran."""
     try:
@@ -885,23 +901,14 @@ def _revalidate_generation_context(plan: CompiledTeachingImagePlan) -> None:
 def generate_teaching_image(
     project_root: Path,
     request: TeachingImageRequest,
+    *,
+    before_publication: Callable[[], None] | None = None,
 ) -> VerifiedImageArtifact:
     """Execute, verify, persist, and register exactly one teaching image."""
     with model_generation_guard():
-        manifest = _read_project_manifest(project_root)
-        if any(
-            asset.id == request.asset_id
-            for assets in (
-                manifest.images,
-                manifest.audio,
-                manifest.video,
-                manifest.fonts,
-            )
-            for asset in assets
-        ):
-            raise TeachingImageError(
-                "asset_id_conflict", "Asset Manifest already contains this asset id"
-            )
+        _assert_asset_id_available(
+            _read_project_manifest(project_root), request.asset_id
+        )
         port, model_record, workflow = _require_generation_context()
         plan = compile_teaching_image_request(
             request,
@@ -916,6 +923,10 @@ def generate_teaching_image(
             maximum_bytes=workflow.output.maximum_bytes,
         )
         _revalidate_generation_context(plan)
+        if before_publication is not None:
+            before_publication()
+        manifest = _read_project_manifest(project_root)
+        _assert_asset_id_available(manifest, request.asset_id)
         provenance = TeachingImageProvenance(
             runtime_version=plan.runtime_version,
             runtime_source_commit=plan.runtime_source_commit,
@@ -1014,10 +1025,14 @@ def generate_teaching_image(
         wrote: list[Path] = []
         manifest.images.append(asset)
         try:
+            if before_publication is not None:
+                before_publication()
             _write_new_file(image_path, payload)
             wrote.append(image_path)
             _write_new_file(provenance_path, provenance_bytes)
             wrote.append(provenance_path)
+            if before_publication is not None:
+                before_publication()
             manifest_path = _real_directory(project_root, ("assets", "data")) / "asset_manifest.json"
             _write_manifest(manifest_path, manifest)
         except Exception:
