@@ -1086,43 +1086,84 @@ def _download_exact_artifact(
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
             if hasattr(os, "O_NOFOLLOW"):
                 flags |= os.O_NOFOLLOW
+
+            def receive(fd: int, cleanup: Callable[[os.stat_result], None]) -> None:
+                nonlocal received
+                opened = os.fstat(fd)
+                try:
+                    with os.fdopen(fd, "wb", closefd=False) as output:
+                        while True:
+                            cancel()
+                            if time.monotonic() - started > _MAX_DOWNLOAD_SECONDS:
+                                raise ComfyUIRuntimeError(
+                                    "download_failed", "Pinned artifact download timed out"
+                                )
+                            chunk = response.read(64 * 1024)
+                            if not chunk:
+                                break
+                            received += len(chunk)
+                            if received > expected_size:
+                                raise ComfyUIRuntimeError(
+                                    size_error_code, "Pinned artifact exceeded its manifest size"
+                                )
+                            digest.update(chunk)
+                            output.write(chunk)
+                            progress(received, expected_size)
+                        output.flush()
+                        os.fsync(output.fileno())
+                    if received != expected_size:
+                        raise ComfyUIRuntimeError(
+                            size_error_code, "Pinned artifact size differs from its manifest"
+                        )
+                    if digest.hexdigest() != expected_sha256:
+                        raise ComfyUIRuntimeError(
+                            checksum_error_code, "Pinned artifact SHA-256 differs from its manifest"
+                        )
+                except BaseException:
+                    cleanup(opened)
+                    raise
+                finally:
+                    os.close(fd)
+
             if managed_root_identity is None:
                 fd = os.open(destination, flags, 0o600)
+
+                def cleanup_path(opened: os.stat_result) -> None:
+                    try:
+                        current = destination.lstat()
+                        if (
+                            stat.S_ISREG(current.st_mode)
+                            and (current.st_dev, current.st_ino) == (opened.st_dev, opened.st_ino)
+                        ):
+                            destination.unlink()
+                    except OSError:
+                        pass
+
+                receive(fd, cleanup_path)
             else:
                 with _open_managed_parent(
                     destination, root_identity=managed_root_identity
                 ) as (parent_fd, name):
                     fd = os.open(name, flags, 0o600, dir_fd=parent_fd)
-            try:
-                with os.fdopen(fd, "wb", closefd=False) as output:
-                    while True:
-                        cancel()
-                        if time.monotonic() - started > _MAX_DOWNLOAD_SECONDS:
-                            raise ComfyUIRuntimeError("download_failed", "Pinned artifact download timed out")
-                        chunk = response.read(64 * 1024)
-                        if not chunk:
-                            break
-                        received += len(chunk)
-                        if received > expected_size:
-                            raise ComfyUIRuntimeError(size_error_code, "Pinned artifact exceeded its manifest size")
-                        digest.update(chunk)
-                        output.write(chunk)
-                        progress(received, expected_size)
-                    output.flush()
-                    os.fsync(output.fileno())
-            finally:
-                os.close(fd)
-            if received != expected_size:
-                raise ComfyUIRuntimeError(size_error_code, "Pinned artifact size differs from its manifest")
-            if digest.hexdigest() != expected_sha256:
-                raise ComfyUIRuntimeError(checksum_error_code, "Pinned artifact SHA-256 differs from its manifest")
+
+                    def cleanup_managed(opened: os.stat_result) -> None:
+                        try:
+                            current = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+                            if (
+                                stat.S_ISREG(current.st_mode)
+                                and (current.st_dev, current.st_ino)
+                                == (opened.st_dev, opened.st_ino)
+                            ):
+                                os.unlink(name, dir_fd=parent_fd)
+                        except OSError:
+                            pass
+
+                    receive(fd, cleanup_managed)
             return
         raise ComfyUIRuntimeError("download_source_untrusted", "Pinned artifact exceeded its redirect limit")
     except ComfyUIRuntimeError:
-        destination.unlink(missing_ok=True)
         raise
     except (OSError, TimeoutError, http.client.HTTPException) as exc:
-        destination.unlink(missing_ok=True)
         raise ComfyUIRuntimeError("download_failed", "Pinned artifact download failed") from exc
     finally:
         if response is not None:
@@ -1281,8 +1322,11 @@ def _run_controlled(
         raise
     finally:
         if persist_ownership:
-            _WORKER_HANDLES.pop(process.pid, None)
-            _write_worker_process(None)
+            if _process_group_alive(process.pid):
+                _reclaim_runtime_worker()
+            else:
+                _WORKER_HANDLES.pop(process.pid, None)
+                _write_worker_process(None)
     cancel()
     if stdout:
         _append_log("install", stdout[-16_384:])
@@ -3005,17 +3049,58 @@ def _runtime_worker_mismatch_reason(worker: RuntimeWorkerOwnership) -> str | Non
     return None
 
 
+def _orphan_worker_group_is_reclaimable(worker: RuntimeWorkerOwnership) -> bool:
+    if (
+        worker.process_group_id != worker.pid
+        or worker.session_id != worker.pid
+        or not _process_group_alive(worker.process_group_id)
+        or _argv_digest(worker.argv) != worker.argv_sha256
+        or not Path(worker.argv[0]).is_absolute()
+    ):
+        return False
+    try:
+        root_identity = _current_managed_root_identity()
+        if not _same_directory(root_identity, worker.managed_root_identity):
+            return False
+        if worker.cwd_relative_path == ".":
+            with _open_managed_root(expected=worker.managed_root_identity):
+                pass
+        else:
+            cwd = _managed_root().joinpath(
+                *PurePosixPath(worker.cwd_relative_path).parts
+            )
+            with _open_managed_directory(
+                cwd, expected_root=worker.managed_root_identity
+            ):
+                pass
+        return sha256_file(Path(worker.argv[0])) == worker.executable_sha256
+    except (OSError, ComfyUIRuntimeError):
+        return False
+
+
 def _reclaim_runtime_worker() -> bool:
     worker = _read_worker_process()
     if worker is None:
         return False
-    if not _process_alive(worker.pid) and not _process_group_alive(worker.process_group_id):
+    leader_alive = _process_alive(worker.pid)
+    group_alive = _process_group_alive(worker.process_group_id)
+    if not leader_alive and not group_alive:
         _WORKER_HANDLES.pop(worker.pid, None)
         _write_worker_process(None)
         return True
-    mismatch = _runtime_worker_mismatch_reason(worker)
-    if mismatch:
-        _append_log("install", f"managed worker identity mismatch: {mismatch}")
+    mismatch = (
+        _runtime_worker_mismatch_reason(worker)
+        if leader_alive
+        else None
+    )
+    orphan_mismatch = (
+        not leader_alive and not _orphan_worker_group_is_reclaimable(worker)
+    )
+    if mismatch or orphan_mismatch:
+        _append_log(
+            "install",
+            f"managed worker identity mismatch: {mismatch or 'orphan_group'}",
+        )
         raise ComfyUIRuntimeError(
             "runtime_identity_mismatch", "Refusing to reclaim a Runtime worker with mismatched ownership"
         )
@@ -3602,7 +3687,6 @@ def stop_runtime(*, force: bool = False) -> RuntimeHealthSnapshot:
         _write_process(process)
         _stop_owned_process(process, manifest, force=force)
         _PROCESS_HANDLES.pop(process.ownership.pid, None)
-        shutil.rmtree(_runtime_data_root() / "user" / process.ownership.nonce, ignore_errors=True)
         _write_process(None)
         state.status = "stopped"
         state.error = None

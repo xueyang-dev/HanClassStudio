@@ -36,6 +36,9 @@ def test_real_official_comfyui_install_start_health_stop_uninstall(tmp_path: Pat
     monkeypatch.setattr(storage, "PROJECTS_DIR", root / "projects")
     monkeypatch.setattr(storage, "CONFIG_DIR", root / "config")
     monkeypatch.setattr(storage, "PROVIDER_SETTINGS_PATH", root / "config/provider_settings.json")
+    controlled_temp = root / "tmp"
+    controlled_temp.mkdir(parents=True)
+    monkeypatch.setenv("TMPDIR", str(controlled_temp))
     manifest = load_runtime_manifest()
     toolchain_cache_value = os.environ.get("HCS_COMFYUI_REAL_TOOLCHAIN_CACHE")
     if toolchain_cache_value:
@@ -163,6 +166,16 @@ def test_real_official_comfyui_install_start_health_stop_uninstall(tmp_path: Pat
         report["uninstall_result"] = "not_installed" if not runtime._read_state().installed else "failed"
         assert runtime._read_state().installed is False
         assert not runtime._version_root(manifest).exists()
+        assert runtime._read_process() is None
+        assert runtime._read_worker_process() is None
+        staging = runtime._managed_root() / "staging"
+        assert not staging.exists() or not any(staging.iterdir())
+        report["cleanup"] = {
+            "version_removed": True,
+            "process_record_removed": True,
+            "worker_record_removed": True,
+            "staging_empty": True,
+        }
     except runtime.ComfyUIRuntimeError as exc:
         report["error"] = {"code": exc.code, "message": exc.message}
         report["runtime_log_tail"] = runtime.log_summary("runtime", max_lines=40)

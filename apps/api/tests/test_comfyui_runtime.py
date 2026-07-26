@@ -718,6 +718,8 @@ def test_pinned_artifact_download_refuses_replaced_managed_parent(
     external.mkdir()
     marker = external / "marker"
     marker.write_bytes(b"unchanged")
+    protected_destination = external / "artifact"
+    protected_destination.write_bytes(b"protected")
     staging.rmdir()
     staging.symlink_to(external, target_is_directory=True)
     monkeypatch.setattr(
@@ -741,7 +743,7 @@ def test_pinned_artifact_download_refuses_replaced_managed_parent(
         )
 
     assert marker.read_bytes() == b"unchanged"
-    assert not (external / "artifact").exists()
+    assert protected_destination.read_bytes() == b"protected"
 
 
 def test_runtime_validation_rejects_changed_toolchain_identity(
@@ -899,10 +901,13 @@ def test_supervisor_starts_health_checks_loopback_identity_and_stops(tmp_path: P
     assert process.ownership.session_id == process.ownership.pid
     assert process.ownership.cwd_relative_path == f"versions/{manifest.version}/source"
     assert process.ownership.nonce in " ".join(runtime._expected_runtime_argv(manifest, process.ownership.port, process.ownership.nonce))
+    runtime_data = runtime._runtime_data_root() / "user" / process.ownership.nonce / "teacher-state.json"
+    runtime_data.write_text("preserved", encoding="utf-8")
     stopped = runtime.stop_runtime()
     assert stopped.status == "stopped"
     assert runtime._read_process() is None
     assert runtime._read_state().status == "stopped"
+    assert runtime_data.read_text(encoding="utf-8") == "preserved"
 
 
 @pytest.mark.skipif(os.name != "posix", reason="process-group fixture currently targets POSIX CI")
@@ -1022,6 +1027,108 @@ def test_owned_install_worker_is_reclaimed_without_touching_adjacent_process(
         if worker.poll() is None:
             worker.kill()
             worker.wait(timeout=5)
+        adjacent.terminate()
+        adjacent.wait(timeout=5)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="worker process-group fixture targets POSIX CI")
+def test_owned_install_worker_group_is_reclaimed_after_leader_exits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _isolate(tmp_path, monkeypatch)
+    runtime._managed_root().mkdir(parents=True)
+    ready = tmp_path / "worker-ready"
+    child_code = "import time; time.sleep(30)"
+    leader_code = (
+        "import pathlib,subprocess,sys,time;"
+        f"subprocess.Popen([sys.executable,'-c',{child_code!r}]);"
+        f"pathlib.Path({str(ready)!r}).write_text('ready');"
+        "time.sleep(1)"
+    )
+    argv = [sys.executable, "-c", leader_code]
+    worker = subprocess.Popen(argv, cwd=runtime._managed_root(), start_new_session=True)
+    adjacent = subprocess.Popen(
+        [sys.executable, "-c", child_code],
+        cwd=tmp_path,
+        start_new_session=True,
+    )
+    try:
+        deadline = time.monotonic() + 3
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        token = runtime._process_start_token(worker.pid)
+        group = runtime._process_group_identity(worker.pid)
+        assert ready.exists()
+        assert token is not None
+        assert group == (worker.pid, worker.pid)
+        root_info = runtime._managed_root().stat()
+        runtime._write_worker_process(runtime.RuntimeWorkerOwnership(
+            pid=worker.pid,
+            process_start_token=token,
+            process_group_id=group[0],
+            session_id=group[1],
+            executable_sha256=runtime.sha256_file(Path(sys.executable)),
+            argv_sha256=runtime._argv_digest(argv),
+            argv=argv,
+            cwd_relative_path=".",
+            managed_root_identity=runtime.RuntimeDirectoryIdentity(
+                device=root_info.st_dev,
+                inode=root_info.st_ino,
+            ),
+            started_at=runtime._iso(),
+        ))
+        runtime._WORKER_HANDLES[worker.pid] = worker
+        worker.wait(timeout=5)
+        assert runtime._process_group_alive(group[0])
+
+        assert runtime._reclaim_runtime_worker() is True
+
+        assert runtime._read_worker_process() is None
+        assert not runtime._process_group_alive(group[0])
+        assert adjacent.poll() is None
+    finally:
+        if worker.poll() is None:
+            worker.kill()
+            worker.wait(timeout=5)
+        if runtime._process_group_alive(worker.pid):
+            os.killpg(worker.pid, signal.SIGKILL)
+        adjacent.terminate()
+        adjacent.wait(timeout=5)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="worker process-group fixture targets POSIX CI")
+def test_controlled_worker_does_not_leave_owned_children_after_completion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _isolate(tmp_path, monkeypatch)
+    runtime._managed_root().mkdir(parents=True)
+    child_code = "import time; time.sleep(30)"
+    leader_code = (
+        "import subprocess,sys,time;"
+        f"subprocess.Popen([sys.executable,'-c',{child_code!r}],"
+        "stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL);"
+        "time.sleep(1)"
+    )
+    argv = [sys.executable, "-c", leader_code]
+    adjacent = subprocess.Popen(
+        [sys.executable, "-c", child_code],
+        cwd=tmp_path,
+        start_new_session=True,
+    )
+    try:
+        completed = runtime._run_controlled(
+            argv,
+            cwd=runtime._managed_root(),
+            timeout=5,
+            error_code="python_environment_failed",
+            cancel=lambda: None,
+            persist_ownership=True,
+        )
+
+        assert completed.returncode == 0
+        assert runtime._read_worker_process() is None
+        assert adjacent.poll() is None
+    finally:
         adjacent.terminate()
         adjacent.wait(timeout=5)
 
