@@ -605,6 +605,9 @@ def _execute_fixed_plan(
             {"filename": filename, "subfolder": "", "type": "output"}
         )
         return _http_image(port, query, maximum_bytes), prompt_id
+    except KeyboardInterrupt:
+        _cancel_job_if_still_owned(plan, prompt_id)
+        raise
     except TeachingImageError:
         _cancel_job_if_still_owned(plan, prompt_id)
         raise
