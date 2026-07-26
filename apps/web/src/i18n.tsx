@@ -553,7 +553,7 @@ const zh: Dict = {
   "provider.hub.runtimeUninstallConfirm": "卸载只会删除 HanClassStudio 管理的 ComfyUI Runtime；项目资产和未来独立模型目录会保留。继续吗？",
   "provider.hub.runtimeSummary": "ComfyUI Runtime 状态",
   "provider.hub.runtimeBoundary": "能力边界：",
-  "provider.hub.runtimeDownload": "固定源码下载约 {size}；隔离依赖还需要额外磁盘空间。",
+  "provider.hub.runtimeDownload": "首次安装固定产物约 {size}，通常需要 10–30 分钟；实际时间取决于网络与磁盘。",
   "provider.hub.runtimePlatform": "平台支持级别：{support}",
   "provider.hub.runtimeModified": "检测到外部修改。HanClassStudio 不会执行未批准的 custom nodes，请先修复。",
   "provider.hub.runtimeNextStep": "Phase 2C 才会支持固定图片模型；本阶段没有图片生成功能。",

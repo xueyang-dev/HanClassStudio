@@ -160,6 +160,8 @@ def test_install_uses_durable_journal_atomic_publish_and_runtime_only_boundary(t
     assert snapshot.runtime_ready is False
     assert snapshot.generation_ready is False
     assert snapshot.no_model_message == "运行环境可用，但尚未安装图片模型。"
+    assert snapshot.estimated_download_bytes == runtime._estimated_download_bytes(manifest)
+    assert snapshot.estimated_download_bytes > manifest.source.archive_size
     assert "start_runtime" in snapshot.available_actions
 
 

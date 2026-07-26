@@ -441,6 +441,17 @@ def _iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _estimated_download_bytes(manifest: ComfyUIRuntimeManifest) -> int:
+    total = manifest.source.archive_size
+    if manifest.python.uv_artifact is not None:
+        total += manifest.python.uv_artifact.archive_size
+    if manifest.python.python_runtime is not None:
+        total += manifest.python.python_runtime.archive_size
+    if manifest.python.wheelhouse is not None:
+        total += manifest.python.wheelhouse.size
+    return total
+
+
 def _runtime_manifest() -> ComfyUIRuntimeManifest:
     try:
         return load_runtime_manifest()
@@ -3871,7 +3882,7 @@ def runtime_snapshot(*, recover: bool = True) -> RuntimeSnapshot:
         compatible=enabled,
         available_actions=actions,
         actual_port=process.ownership.port if process and _process_alive(process.ownership.pid) else None,
-        estimated_download_bytes=manifest.source.archive_size,
+        estimated_download_bytes=_estimated_download_bytes(manifest),
         modified=modified,
         last_health=last_health,
         technical_error=state.error,
