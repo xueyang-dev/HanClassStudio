@@ -304,7 +304,8 @@ uninstall/cancel use the common asynchronous
 OpenAPI response models match these payloads.
 
 The teacher UI shows understandable phases and errors, the official source and
-license, estimated source download, platform support, the no-model boundary,
+license, the complete fixed-artifact download estimate and conservative
+first-install time range, platform support, the no-model boundary,
 repair/uninstall impact confirmations, narrow-screen layout, and collapsible
 technical data. It never embeds the ComfyUI node editor.
 
