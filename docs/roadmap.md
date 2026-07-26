@@ -103,11 +103,11 @@ Provider Hub local Runtime status:
   workflow together; a controlled `TeachingImageRequest` can produce one
   verified PNG with complete Runtime/model/workflow/request/plan provenance and
   Asset Manifest registration;
-- the real macOS arm64 install/repair/start/generate/stop/model-uninstall/
-  Runtime-uninstall lifecycle passed on 2026-07-26; the 512×384 artifact and
-  provenance hashes were verified and project ownership survived cleanup, while
-  prompt adherence remains explicitly teacher-review quality rather than a
-  classroom-readiness claim;
+- the real macOS arm64 install/start/generate/stop/repair/restart/revalidate/
+  stop/model-uninstall/Runtime-uninstall lifecycle passed on 2026-07-27
+  Asia/Bangkok; the 512×384 artifact and provenance hashes were verified and
+  project ownership survived cleanup, while prompt adherence remains explicitly
+  teacher-review quality rather than a classroom-readiness claim;
 - no marketplace, arbitrary repository/workflow, custom node, ComfyUI Manager,
   LoRA, ControlNet, image editing, lesson auto-generation, cloud fallback, LAN
   binding, system-driver installation, or Windows/Linux model install is enabled;

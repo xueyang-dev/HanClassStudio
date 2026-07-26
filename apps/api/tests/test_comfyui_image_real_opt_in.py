@@ -8,19 +8,16 @@ import shutil
 import time
 from pathlib import Path
 
-import pytest
-
 import hcs_api.comfyui_model as model
 import hcs_api.comfyui_runtime as runtime
-import hcs_api.storage as storage
+import pytest
+from hcs_api import storage
 from hcs_api.comfyui_archive import load_runtime_manifest
 from hcs_api.comfyui_teaching_image import (
     TeachingImageRequest,
     generate_teaching_image,
     generation_capability_snapshot,
 )
-from hcs_api.models import AssetManifest
-
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("HCS_RUN_REAL_COMFYUI_IMAGE") != "1",
@@ -186,28 +183,6 @@ def test_real_fixed_model_workflow_generation_and_manifest(
                 model_manifest.source.size + model_manifest.license.size,
             )
 
-        confirmation = model.prepare_model_operation("repair")
-        summary = model.consume_model_operation_confirmation(
-            "repair",
-            confirmation.confirmation_token,
-            confirmation.summary.installation_identity,
-        )
-        original_downloader = model.MODEL_DOWNLOADER
-        monkeypatch.setattr(model, "MODEL_DOWNLOADER", copy_verified_repair)
-        started = time.monotonic()
-        repaired = model.run_model_install(
-            "phase2c-real-model-repair",
-            operation="repair",
-            confirmation=summary,
-        )
-        report["model_repair_seconds"] = round(time.monotonic() - started, 3)
-        report["repair_used_verified_local_cache"] = True
-        report["repaired_model_installation_identity"] = (
-            model.model_installation_identity(repaired)
-        )
-        model.validate_model_installation(deep=True)
-        monkeypatch.setattr(model, "MODEL_DOWNLOADER", original_downloader)
-
         started = time.monotonic()
         health = runtime.start_runtime()
         running = True
@@ -233,9 +208,8 @@ def test_real_fixed_model_workflow_generation_and_manifest(
             seed=20260726,
             source_trace=["manual:phase-2c-real-validation"],
         )
-        manifest = AssetManifest()
         started = time.monotonic()
-        artifact = generate_teaching_image(project, manifest, request)
+        artifact = generate_teaching_image(project, request)
         report["generation_seconds"] = round(time.monotonic() - started, 3)
         artifact_path = project / artifact.path
         assert artifact_path.is_file()
@@ -262,6 +236,44 @@ def test_real_fixed_model_workflow_generation_and_manifest(
                 output / "phase2c-classroom-greeting.png"
             )
 
+        runtime.stop_runtime()
+        running = False
+        assert generation_capability_snapshot().generation_ready is False
+
+        confirmation = model.prepare_model_operation("repair")
+        summary = model.consume_model_operation_confirmation(
+            "repair",
+            confirmation.confirmation_token,
+            confirmation.summary.installation_identity,
+        )
+        original_downloader = model.MODEL_DOWNLOADER
+        monkeypatch.setattr(model, "MODEL_DOWNLOADER", copy_verified_repair)
+        started = time.monotonic()
+        repaired = model.run_model_install(
+            "phase2c-real-model-repair",
+            operation="repair",
+            confirmation=summary,
+        )
+        report["model_repair_seconds"] = round(time.monotonic() - started, 3)
+        report["repair_used_verified_local_cache"] = True
+        report["repaired_model_installation_identity"] = (
+            model.model_installation_identity(repaired)
+        )
+        model.validate_model_installation(deep=True)
+        monkeypatch.setattr(model, "MODEL_DOWNLOADER", original_downloader)
+
+        started = time.monotonic()
+        repaired_health = runtime.start_runtime()
+        running = True
+        report["post_repair_runtime_start_seconds"] = round(
+            time.monotonic() - started, 3
+        )
+        assert repaired_health.healthy is True
+        post_repair_capability = generation_capability_snapshot(deep=True)
+        assert post_repair_capability.generation_ready is True
+        report["post_repair_generation_capability"] = (
+            post_repair_capability.model_dump(mode="json", by_alias=True)
+        )
         runtime.stop_runtime()
         running = False
         assert generation_capability_snapshot().generation_ready is False

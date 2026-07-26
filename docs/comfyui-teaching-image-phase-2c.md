@@ -156,32 +156,55 @@ The endpoint is:
 POST /api/projects/{project_id}/media/teaching-image
 ```
 
-It queues only the internally built graph on the verified managed loopback
-port, polls one prompt ID with bounded responses and timeout, accepts exactly
-one `SaveImage` output with the generated fixed prefix, and retrieves it only
-through ComfyUI's loopback `/view` output route.
+It assigns one canonical UUID and client ID, queues only the internally built
+graph on the verified managed loopback port, and then accepts history only when
+the UUID, client ID, complete graph, sole output node, and successful completed
+status all match that submission. Each compiled plan contains a fresh,
+request-bound `SaveImage` prefix so ComfyUI cannot satisfy a retry with a prior
+prompt's cached output. It accepts exactly one basename-only PNG under that
+prefix and retrieves it only through ComfyUI's loopback `/view` output route.
+
+History polling and responses are bounded. On timeout or any rejected result,
+HanClassStudio makes a best-effort call to ComfyUI's targeted, idempotent
+single-job cancellation endpoint; it does so only while the verified Runtime
+port and process identity still match, so it cannot interrupt work on a
+replacement listener. A late completion has no publication path and cannot
+enter a project manifest.
 
 Before project persistence, HanClassStudio validates PNG signature, complete
 chunk framing, every CRC, a single IHDR, exact requested dimensions, at least
 one IDAT, terminal IEND, maximum 16 MiB, no trailing bytes, and no
 `tEXt`/`zTXt`/`iTXt` metadata. It records exact bytes and SHA-256.
+After byte validation and before any project file is written, it revalidates
+the Runtime installation, process and port, model file installation, and fixed
+workflow identities captured in the compiled plan. A restart or identity
+change rejects the result.
 
 The result is a `VerifiedImageArtifact` containing:
 
 - project-relative PNG path, MIME, dimensions, size, and SHA-256;
 - a separately hashed project-relative provenance record;
-- Runtime version, source commit, and installation identity;
+- Runtime version, source commit, installation identity, process identity, and
+  loopback port;
 - model package/version/manifest/checkpoint/installation identities;
 - workflow package/version/digest;
 - request and compiled-plan hashes;
-- fixed prompt profile, compiled prompts, sampling, seed, prompt ID, source
-  trace, and timestamps.
+- fixed prompt profile, compiled prompts, sampling, seed, unique output prefix,
+  prompt ID, source trace, and timestamps.
 
 The same artifact is nested in an `AssetFile`, with a generated candidate,
 `pending_review`, and local-generation compatibility metadata, then atomically
 registered in `assets/data/asset_manifest.json`. Image and provenance files are
-removed if registration fails. This endpoint does not update lesson content,
-accept the image for the teacher, render, export, or bypass a quality gate.
+removed if registration fails. Generation, fresh bounded Manifest read,
+registration, and optimistic revision check share the model-mutation lock, so
+concurrent requests cannot overwrite each other's entries and repair/uninstall
+cannot overlap an executing generation. This endpoint does not update lesson
+content, accept the image for the teacher, render, export, or bypass a quality
+gate.
+
+The fixed seed is captured for controlled retry and audit, but it is not a
+promise of byte-identical output across PyTorch, operating-system, or hardware
+changes.
 
 ## Real opt-in validation
 
@@ -196,14 +219,15 @@ python -m pytest apps/api/tests/test_comfyui_image_real_opt_in.py -v
 ```
 
 The opt-in test performs real Runtime installation, one exact model download,
-deep model/workflow validation, repair from a locally copied and re-hashed
-verified model pair, Runtime start, live joint health, one 512×384 classroom
-greeting generation, PNG/provenance/manifest checks, Runtime stop, model
-uninstall, Runtime uninstall, and project-asset preservation. Reports, model
-bytes, caches, Runtime trees, and generated images live under ignored Runtime
-or pytest directories and are never committed.
+deep model/workflow validation, Runtime start, live joint health, one 512×384
+classroom greeting generation, PNG/provenance/manifest checks, Runtime stop,
+repair from a locally copied and re-hashed verified model pair, a second
+Runtime start and live joint revalidation, another stop, model uninstall,
+Runtime uninstall, and project-asset preservation. Reports, model bytes,
+caches, Runtime trees, and generated images live under ignored Runtime or
+pytest directories and are never committed.
 
-### Validation evidence — 2026-07-26
+### Validation evidence — 2026-07-27 Asia/Bangkok (2026-07-26 UTC)
 
 The lifecycle passed on a 16 GB Apple Silicon machine running macOS 26.5.2:
 
@@ -211,15 +235,17 @@ The lifecycle passed on a 16 GB Apple Silicon machine running macOS 26.5.2:
 | --- | --- |
 | Strict upstream model download | 2,132,696,762 bytes and SHA-256 `e9476a13728cd75d8279f6ec8bad753a66a1957ca375a1464dc63b37db6e3916` verified |
 | SafeTensors inspection | 201,982-byte header, 1,145 F16 tensors including valid rank-0 tensors, metadata and contiguous offsets verified |
-| Runtime install | 312.608 s |
-| Model install / repair | 1.830 s / 2.125 s from the separately re-hashed ignored validation cache |
-| Runtime start | 71.349 s, managed loopback port `8188` |
+| Runtime install | 200.609 s |
+| Model install / post-generation repair | 3.104 s / 2.918 s from the separately re-hashed ignored validation cache |
+| Runtime start | 68.203 s initially; 7.420 s after repair, managed loopback port `8188` |
 | Joint capability | Runtime, model, workflow, core nodes, and checkpoint inventory all ready; `generation_ready=true` |
-| Real generation | 21.096 s, one 512×384 RGB PNG, 341,808 bytes |
+| Post-repair joint capability | Second live check passed with all four readiness facts true before final stop |
+| Real generation | 24.343 s, one 512×384 RGB PNG, 341,808 bytes |
 | Image SHA-256 | `834306448582d195bb96f96fa2513b30f560bcf995108b886c687fcc843c6de0` |
-| Provenance SHA-256 | `0389b74d94b1b5e7862327edf80404bd438e8774b676e078560443f98580a32f` |
+| Provenance SHA-256 | `5890c694a944329d3e68c926708acde4638c1f5aa334d5bb31d6828b37aeda4b` |
 | Registration | `VerifiedImageArtifact` `img-52f57fda24abf00f3e08b9bb` nested in the project Asset Manifest as `pending_review` |
 | Cleanup | Model removed, Runtime removed, project image preserved |
+| Total opt-in gate | `1 passed in 327.35s` |
 
 The first live inspection also found that the upstream file contains legal
 SafeTensors rank-0 tensors (`shape: []`). The validator initially rejected them
@@ -229,12 +255,12 @@ list), covered by a regression fixture, and the complete lifecycle then passed.
 This is concrete fail-closed and recovery evidence rather than a relaxed model
 identity.
 
-The retained test image is an original, text-free flat illustration of a small
-group in a classroom-like teaching context. It is technically valid and carries
-no requested copyrighted character. It does not reliably express the requested
-wave/greeting or exact person count, which confirms that SD 1.5 prompt adherence
-and classroom-semantic quality remain teacher-review risks; the artifact
-therefore stays `pending_review`.
+The retained test image is an original, text-free illustration of four stylized
+figures against a plain background. It is technically valid and carries no
+requested copyrighted character. It does not reliably express the requested
+wave/greeting, exact person count, or classroom environment, which confirms
+that SD 1.5 prompt adherence and classroom-semantic quality remain
+teacher-review risks; the artifact therefore stays `pending_review`.
 
 ## Explicit non-goals
 

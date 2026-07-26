@@ -157,7 +157,7 @@ npm run test:api    # 仅后端测试
 npm run build:web   # 前端构建校验
 ```
 
-当前 Phase 2C 门禁：**635 passed，3 skipped**（后端）+ 前端构建/状态契约 + **14 passed** Playwright；大型真实生图生命周期为显式 opt-in。
+当前 Phase 2C 门禁：**646 passed，3 skipped**（后端）+ 前端构建/状态契约 + **14 passed** Playwright；大型真实生图生命周期为显式 opt-in。
 
 ---
 

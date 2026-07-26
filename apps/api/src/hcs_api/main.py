@@ -62,7 +62,7 @@ from .comfyui_teaching_image import (
     TeachingImageRequest,
     generate_teaching_image,
 )
-from .comfyui_model import ComfyUIModelError
+from .comfyui_model import ComfyUIModelError, model_generation_guard
 from .comfyui_runtime import ComfyUIRuntimeError
 from .parser import parse_source
 from .source_understanding import OCRPolicy, get_engine_status
@@ -1828,10 +1828,17 @@ def create_teaching_image(
             raise HTTPException(status_code=404, detail="Project not found")
     except OSError as exc:
         raise HTTPException(status_code=404, detail="Project not found") from exc
-    _assert_expected_revision(project_id, expected_revision)
-    manifest = read_model(project_id, "asset_manifest.json", AssetManifest) or AssetManifest()
     try:
-        artifact = generate_teaching_image(root, manifest, request)
+        with model_generation_guard():
+            _assert_expected_revision(project_id, expected_revision)
+            artifact = generate_teaching_image(root, request)
+            invalidate_downstream(
+                project_id,
+                "media",
+                "A verified local teaching image changed; render, quality, and export are stale.",
+            )
+            clear_stale_state(project_id, stages={"presentation", "media"})
+            bump_project_revision(project_id)
     except (TeachingImageError, ComfyUIModelError, ComfyUIRuntimeError) as exc:
         status = {
             "asset_id_conflict": 409,
@@ -1847,13 +1854,6 @@ def create_teaching_image(
             status_code=status,
             detail={"code": exc.code, "message": exc.message},
         ) from exc
-    invalidate_downstream(
-        project_id,
-        "media",
-        "A verified local teaching image changed; render, quality, and export are stale.",
-    )
-    clear_stale_state(project_id, stages={"presentation", "media"})
-    bump_project_revision(project_id)
     return artifact
 
 

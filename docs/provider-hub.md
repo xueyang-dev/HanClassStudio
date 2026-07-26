@@ -318,5 +318,8 @@ one fixed Workflow Pack. It preserves every Phase 2B custom-node, process,
 loopback, dependency, and physical-directory boundary. The sole project API
 accepts a `TeachingImageRequest`, builds the graph internally, verifies one PNG
 and provenance record, and registers a `VerifiedImageArtifact` in the Asset
-Manifest. It does not expose a generic ComfyUI execution API or automatically
-generate lesson images.
+Manifest. Execution history must match the caller-assigned job UUID, client,
+and complete fixed graph; Runtime/model/workflow identities are checked again
+before publication. Generation and model mutation share one lock, and every
+registration starts from a fresh bounded Manifest read. It does not expose a
+generic ComfyUI execution API or automatically generate lesson images.

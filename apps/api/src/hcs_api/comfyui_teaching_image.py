@@ -6,7 +6,6 @@ import hashlib
 import http.client
 import json
 import os
-import re
 import secrets
 import stat
 import threading
@@ -14,9 +13,10 @@ import time
 import urllib.parse
 import uuid
 import zlib
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -26,7 +26,6 @@ from .comfyui_model import (
     ComfyUIModelError,
     ComfyUIWorkflowPack,
     ModelInstallationRecord,
-    load_model_manifest,
     load_workflow_pack,
     model_generation_guard,
     model_installation_identity,
@@ -48,7 +47,6 @@ from .models import (
     VerifiedImageArtifact,
 )
 
-
 _CHECKPOINT_NAME = "hcs-sd-v1-5-pruned-emaonly-fp16.safetensors"
 _REQUIRED_CORE_NODES = frozenset(
     {
@@ -64,8 +62,9 @@ _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _GENERATION_TIMEOUT_SECONDS = 15 * 60
 _HISTORY_RESPONSE_LIMIT = 8 * 1024 * 1024
 _OBJECT_INFO_LIMIT = 24 * 1024 * 1024
+_ASSET_MANIFEST_LIMIT = 16 * 1024 * 1024
 _CAPABILITY_CACHE_LOCK = threading.RLock()
-_CAPABILITY_CACHE: dict[str, "GenerationCapabilitySnapshot"] = {}
+_CAPABILITY_CACHE: dict[str, GenerationCapabilitySnapshot] = {}
 
 
 class TeachingImageError(RuntimeError):
@@ -134,6 +133,8 @@ class CompiledTeachingImagePlan(_StrictModel):
     runtime_version: str
     runtime_source_commit: str = Field(pattern=r"^[0-9a-f]{40}$")
     runtime_installation_identity: str = Field(pattern=r"^[0-9a-f]{64}$")
+    runtime_process_identity: str = Field(pattern=r"^[0-9a-f]{64}$")
+    runtime_port: int = Field(ge=1024, le=65535)
     model_package_id: str
     model_version: str
     model_installation_identity: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -400,6 +401,8 @@ def compile_teaching_image_request(
     runtime = runtime_snapshot(recover=False)
     if (
         not runtime.runtime_ready
+        or runtime.actual_port is None
+        or runtime.process_identity is None
         or runtime.version != workflow.runtime.version
         or runtime.source_commit != workflow.runtime.source_commit
         or model_record.package_id != workflow.model_package_id
@@ -428,6 +431,8 @@ def compile_teaching_image_request(
         "runtime_version": runtime.version,
         "runtime_source_commit": runtime.source_commit,
         "runtime_installation_identity": runtime_installation_identity(),
+        "runtime_process_identity": runtime.process_identity,
+        "runtime_port": runtime.actual_port,
         "model_package_id": model_record.package_id,
         "model_version": model_record.version,
         "model_installation_identity": model_installation_identity(model_record),
@@ -444,7 +449,9 @@ def compile_teaching_image_request(
         "sampler_name": workflow.sampling.sampler_name,
         "scheduler": workflow.sampling.scheduler,
         "denoise": workflow.sampling.denoise,
-        "output_prefix": f"hcs_{request_sha[:20]}",
+        # SaveImage participates in ComfyUI's cross-prompt cache. A controlled
+        # per-execution prefix forces this output node to publish a fresh file.
+        "output_prefix": f"hcs_{request_sha[:20]}_{uuid.uuid4().hex[:12]}",
         "source_trace": request.source_trace,
     }
     return CompiledTeachingImagePlan(
@@ -503,64 +510,128 @@ def _execute_fixed_plan(
     port: int,
     maximum_bytes: int,
 ) -> tuple[bytes, str]:
+    if port != plan.runtime_port:
+        raise TeachingImageError(
+            "runtime_identity_mismatch", "Managed Runtime endpoint changed before execution"
+        )
+    prompt_id = str(uuid.uuid4())
+    client_id = uuid.uuid4().hex
+    graph = _fixed_graph(plan)
     queued = _http_json(
         port,
         "POST",
         "/prompt",
-        payload={"prompt": _fixed_graph(plan), "client_id": uuid.uuid4().hex},
+        payload={
+            "prompt": graph,
+            "client_id": client_id,
+            "prompt_id": prompt_id,
+        },
         maximum_bytes=2 * 1024 * 1024,
         timeout=15,
     )
     if (
         not isinstance(queued, dict)
-        or not isinstance(queued.get("prompt_id"), str)
-        or not re.fullmatch(r"[0-9a-fA-F-]{8,64}", queued["prompt_id"])
+        or queued.get("prompt_id") != prompt_id
         or queued.get("node_errors") not in ({}, None)
     ):
         raise TeachingImageError("generation_failed", "ComfyUI returned an invalid queue receipt")
-    prompt_id = queued["prompt_id"]
-    deadline = time.monotonic() + _GENERATION_TIMEOUT_SECONDS
-    result: Any = None
-    while time.monotonic() < deadline:
-        history = _http_json(
-            port,
-            "GET",
-            f"/history/{urllib.parse.quote(prompt_id, safe='')}",
-            maximum_bytes=_HISTORY_RESPONSE_LIMIT,
-            timeout=15,
+    try:
+        deadline = time.monotonic() + _GENERATION_TIMEOUT_SECONDS
+        result: Any = None
+        while time.monotonic() < deadline:
+            history = _http_json(
+                port,
+                "GET",
+                f"/history/{urllib.parse.quote(prompt_id, safe='')}",
+                maximum_bytes=_HISTORY_RESPONSE_LIMIT,
+                timeout=15,
+            )
+            if isinstance(history, dict) and prompt_id in history:
+                result = history[prompt_id]
+                break
+            time.sleep(0.25)
+        if not isinstance(result, dict):
+            raise TeachingImageError(
+                "generation_timeout", "Fixed teaching image generation timed out"
+            )
+        status = result.get("status")
+        history_prompt = result.get("prompt")
+        if (
+            not isinstance(status, dict)
+            or status.get("status_str") != "success"
+            or status.get("completed") is not True
+            or not isinstance(history_prompt, list)
+            or len(history_prompt) != 5
+            or history_prompt[1] != prompt_id
+            or history_prompt[2] != graph
+            or not isinstance(history_prompt[3], dict)
+            or history_prompt[3].get("client_id") != client_id
+            or not isinstance(history_prompt[4], list)
+            or history_prompt[4] != ["7"]
+        ):
+            raise TeachingImageError(
+                "generation_failed", "ComfyUI history did not match the submitted fixed job"
+            )
+        outputs = result.get("outputs")
+        if not isinstance(outputs, dict) or set(outputs) != {"7"}:
+            raise TeachingImageError(
+                "generation_failed", "ComfyUI returned unexpected workflow outputs"
+            )
+        images = outputs["7"].get("images") if isinstance(outputs["7"], dict) else None
+        if (
+            not isinstance(images, list)
+            or len(images) != 1
+            or not isinstance(images[0], dict)
+        ):
+            raise TeachingImageError(
+                "generation_failed", "ComfyUI did not return exactly one image"
+            )
+        image = images[0]
+        filename = image.get("filename")
+        subfolder = image.get("subfolder")
+        output_type = image.get("type")
+        if (
+            not isinstance(filename, str)
+            or Path(filename).name != filename
+            or not filename.startswith(f"{plan.output_prefix}_")
+            or not filename.endswith(".png")
+            or subfolder not in {"", None}
+            or output_type != "output"
+        ):
+            raise TeachingImageError(
+                "generation_failed", "ComfyUI output identity escaped the fixed workflow"
+            )
+        query = urllib.parse.urlencode(
+            {"filename": filename, "subfolder": "", "type": "output"}
         )
-        if isinstance(history, dict) and prompt_id in history:
-            result = history[prompt_id]
-            break
-        time.sleep(0.25)
-    if not isinstance(result, dict):
-        raise TeachingImageError("generation_timeout", "Fixed teaching image generation timed out")
-    status = result.get("status")
-    if isinstance(status, dict) and status.get("status_str") == "error":
-        raise TeachingImageError("generation_failed", "ComfyUI reported a generation error")
-    outputs = result.get("outputs")
-    if not isinstance(outputs, dict) or set(outputs) != {"7"}:
-        raise TeachingImageError("generation_failed", "ComfyUI returned unexpected workflow outputs")
-    images = outputs["7"].get("images") if isinstance(outputs["7"], dict) else None
-    if not isinstance(images, list) or len(images) != 1 or not isinstance(images[0], dict):
-        raise TeachingImageError("generation_failed", "ComfyUI did not return exactly one image")
-    image = images[0]
-    filename = image.get("filename")
-    subfolder = image.get("subfolder")
-    output_type = image.get("type")
-    if (
-        not isinstance(filename, str)
-        or Path(filename).name != filename
-        or not filename.startswith(f"{plan.output_prefix}_")
-        or not filename.endswith(".png")
-        or subfolder not in {"", None}
-        or output_type != "output"
-    ):
-        raise TeachingImageError("generation_failed", "ComfyUI output identity escaped the fixed workflow")
-    query = urllib.parse.urlencode(
-        {"filename": filename, "subfolder": "", "type": "output"}
-    )
-    return _http_image(port, query, maximum_bytes), prompt_id
+        return _http_image(port, query, maximum_bytes), prompt_id
+    except TeachingImageError:
+        _cancel_job_if_still_owned(plan, prompt_id)
+        raise
+
+
+def _cancel_job_if_still_owned(
+    plan: CompiledTeachingImagePlan,
+    prompt_id: str,
+) -> None:
+    """Best-effort targeted cancellation without touching a replacement Runtime."""
+    try:
+        runtime = runtime_snapshot(recover=False)
+        if (
+            not runtime.runtime_ready
+            or runtime.actual_port != plan.runtime_port
+            or runtime.process_identity != plan.runtime_process_identity
+        ):
+            return
+        _http_json(
+            plan.runtime_port,
+            "POST",
+            f"/api/jobs/{urllib.parse.quote(prompt_id, safe='')}/cancel",
+            maximum_bytes=64 * 1024,
+            timeout=5,
+        )
+    except (TeachingImageError, ComfyUIRuntimeError):
+        return
 
 
 IMAGE_EXECUTOR: Callable[
@@ -740,19 +811,97 @@ def _write_manifest(path: Path, manifest: AssetManifest) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _read_project_manifest(project_root: Path) -> AssetManifest:
+    manifest_path = (
+        _real_directory(project_root, ("assets", "data")) / "asset_manifest.json"
+    )
+    try:
+        fd = os.open(manifest_path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return AssetManifest()
+    except OSError as exc:
+        raise TeachingImageError(
+            "project_identity_mismatch", "Asset Manifest identity is unsafe"
+        ) from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > _ASSET_MANIFEST_LIMIT:
+            raise TeachingImageError(
+                "manifest_invalid", "Asset Manifest is not a bounded regular file"
+            )
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            encoded = handle.read(_ASSET_MANIFEST_LIMIT + 1)
+        if len(encoded) > _ASSET_MANIFEST_LIMIT:
+            raise TeachingImageError(
+                "manifest_invalid", "Asset Manifest exceeded its fixed limit"
+            )
+        return AssetManifest.model_validate_json(encoded)
+    except TeachingImageError:
+        raise
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise TeachingImageError(
+            "manifest_invalid", "Asset Manifest could not be validated"
+        ) from exc
+    finally:
+        os.close(fd)
+
+
+def _revalidate_generation_context(plan: CompiledTeachingImagePlan) -> None:
+    """Reject output if any approved execution identity changed while it ran."""
+    try:
+        runtime = runtime_snapshot(recover=False)
+        current_runtime_identity = runtime_installation_identity()
+        model_record = validate_model_installation(deep=False)
+        current_model_identity = model_installation_identity(model_record)
+        workflow = load_workflow_pack()
+    except (ComfyUIRuntimeError, ComfyUIModelError) as exc:
+        raise TeachingImageError(
+            "generation_identity_mismatch",
+            "Runtime, model, or workflow identity changed during generation",
+        ) from exc
+    if (
+        not runtime.runtime_ready
+        or runtime.actual_port != plan.runtime_port
+        or runtime.process_identity != plan.runtime_process_identity
+        or runtime.version != plan.runtime_version
+        or runtime.source_commit != plan.runtime_source_commit
+        or current_runtime_identity != plan.runtime_installation_identity
+        or model_record.package_id != plan.model_package_id
+        or model_record.version != plan.model_version
+        or model_record.model_sha256 != plan.model_sha256
+        or current_model_identity != plan.model_installation_identity
+        or workflow.pack_id != plan.workflow_pack_id
+        or workflow.version != plan.workflow_version
+        or workflow.model_package_id != plan.model_package_id
+        or workflow.runtime.version != plan.runtime_version
+        or workflow.runtime.source_commit != plan.runtime_source_commit
+    ):
+        raise TeachingImageError(
+            "generation_identity_mismatch",
+            "Runtime, model, or workflow identity changed during generation",
+        )
+
+
 def generate_teaching_image(
     project_root: Path,
-    manifest: AssetManifest,
     request: TeachingImageRequest,
 ) -> VerifiedImageArtifact:
     """Execute, verify, persist, and register exactly one teaching image."""
-    if any(
-        asset.id == request.asset_id
-        for assets in (manifest.images, manifest.audio, manifest.video, manifest.fonts)
-        for asset in assets
-    ):
-        raise TeachingImageError("asset_id_conflict", "Asset Manifest already contains this asset id")
     with model_generation_guard():
+        manifest = _read_project_manifest(project_root)
+        if any(
+            asset.id == request.asset_id
+            for assets in (
+                manifest.images,
+                manifest.audio,
+                manifest.video,
+                manifest.fonts,
+            )
+            for asset in assets
+        ):
+            raise TeachingImageError(
+                "asset_id_conflict", "Asset Manifest already contains this asset id"
+            )
         port, model_record, workflow = _require_generation_context()
         plan = compile_teaching_image_request(
             request,
@@ -766,10 +915,13 @@ def generate_teaching_image(
             expected_height=plan.height,
             maximum_bytes=workflow.output.maximum_bytes,
         )
+        _revalidate_generation_context(plan)
         provenance = TeachingImageProvenance(
             runtime_version=plan.runtime_version,
             runtime_source_commit=plan.runtime_source_commit,
             runtime_installation_identity=plan.runtime_installation_identity,
+            runtime_process_identity=plan.runtime_process_identity,
+            runtime_port=plan.runtime_port,
             model_package_id=plan.model_package_id,
             model_version=plan.model_version,
             model_manifest_sha256=MODEL_MANIFEST_SHA256,
@@ -789,6 +941,7 @@ def generate_teaching_image(
             sampler_name=plan.sampler_name,
             scheduler=plan.scheduler,
             denoise=plan.denoise,
+            output_prefix=plan.output_prefix,
             prompt_id=prompt_id,
             source_trace=plan.source_trace,
         )

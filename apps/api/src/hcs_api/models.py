@@ -709,6 +709,8 @@ class TeachingImageProvenance(BaseModel):
     runtime_version: str
     runtime_source_commit: str = Field(pattern=r"^[0-9a-f]{40}$")
     runtime_installation_identity: str = Field(pattern=r"^[0-9a-f]{64}$")
+    runtime_process_identity: str = Field(pattern=r"^[0-9a-f]{64}$")
+    runtime_port: int = Field(ge=1024, le=65535)
     model_package_id: str
     model_version: str
     model_manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -728,7 +730,13 @@ class TeachingImageProvenance(BaseModel):
     sampler_name: str
     scheduler: str
     denoise: float = Field(gt=0, le=1)
-    prompt_id: str
+    output_prefix: str = Field(pattern=r"^hcs_[0-9a-f]{20}_[0-9a-f]{12}$")
+    prompt_id: str = Field(
+        pattern=(
+            r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-"
+            r"[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        )
+    )
     source_trace: list[str] = Field(default_factory=list)
     generated_at: str = Field(default_factory=utc_now_iso)
 
