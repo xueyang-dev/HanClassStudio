@@ -17,6 +17,7 @@ import type {
   ProviderHubInstallStartResponse,
   ProviderHubInstallTask,
   ProviderHubItem,
+  ModelOperationConfirmation,
   RuntimeOperationConfirmation,
   ProviderRefreshTask,
   PublicOnlineProviderConfig,
@@ -405,6 +406,51 @@ export async function uninstallProviderRuntime(
   confirmation: RuntimeOperationConfirmation
 ): Promise<ProviderHubInstallStartResponse> {
   return mutateProviderRuntime(packageId, "uninstall", confirmation);
+}
+
+export async function installProviderModel(packageId: string): Promise<ProviderHubInstallStartResponse> {
+  return request<ProviderHubInstallStartResponse>(
+    `/api/providers/hub/packages/${encodeURIComponent(packageId)}/model/install`,
+    { method: "POST" }
+  );
+}
+
+export async function prepareProviderModelMutation(
+  packageId: string,
+  operation: "repair" | "uninstall"
+): Promise<ModelOperationConfirmation> {
+  return request<ModelOperationConfirmation>(
+    `/api/providers/hub/packages/${encodeURIComponent(packageId)}/model/prepare-${operation}`,
+    { method: "POST" }
+  );
+}
+
+export async function mutateProviderModel(
+  packageId: string,
+  operation: "repair" | "uninstall",
+  confirmation: ModelOperationConfirmation
+): Promise<ProviderHubInstallStartResponse> {
+  return request<ProviderHubInstallStartResponse>(
+    `/api/providers/hub/packages/${encodeURIComponent(packageId)}/model/${operation}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        confirmation_token: confirmation.confirmation_token,
+        expected_model_identity: confirmation.summary.installation_identity,
+        preserve_runtime: true,
+        preserve_projects: true,
+        preserve_other_models: true
+      })
+    }
+  );
+}
+
+export async function checkProviderGeneration(packageId: string): Promise<ProviderHubItem> {
+  return request<ProviderHubItem>(
+    `/api/providers/hub/packages/${encodeURIComponent(packageId)}/generation/health`,
+    { method: "POST" }
+  );
 }
 
 export async function startProviderRuntime(packageId: string): Promise<ProviderHubItem> {

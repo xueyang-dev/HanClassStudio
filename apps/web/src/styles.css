@@ -93,6 +93,11 @@
 .provider-hub-runtime-summary p { margin: 0; line-height: 1.48; }
 .provider-hub-runtime-summary p:not(:first-child) { color: var(--muted); font-size: .82rem; }
 .provider-hub-runtime-summary .provider-hub-phase2c { color: var(--primary); font-weight: 650; }
+.provider-hub-readiness-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-bottom: 4px; }
+.provider-hub-readiness-grid p { display: flex; justify-content: space-between; gap: 8px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); font-size: .82rem; }
+.provider-hub-readiness-grid p[data-ready="true"] span { color: var(--success, #18794e); font-weight: 700; }
+.provider-hub-readiness-grid p[data-ready="false"] span { color: var(--muted); font-weight: 650; }
+@media (max-width: 520px) { .provider-hub-readiness-grid { grid-template-columns: 1fr; } }
 .provider-hub-runtime-notice { margin: 10px 0; color: var(--muted); font-size: .82rem; }
 .provider-hub-runtime-logs { margin: 10px 0; }
 .provider-hub-runtime-logs summary { cursor: pointer; color: var(--primary); }
