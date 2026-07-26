@@ -107,10 +107,12 @@ def test_run_continues_after_one_case_failure_and_resumes_idempotently(
     observed = _identity()
     monkeypatch.setattr(benchmark, "_capture_identity", lambda: observed)
     calls: list[str] = []
+    fail_apple = True
 
     def fake_generate(project_dir: Path, request):
+        nonlocal fail_apple
         calls.append(request.asset_id)
-        if request.asset_id.startswith("bmk-obj_apple"):
+        if request.asset_id.startswith("bmk-obj_apple") and fail_apple:
             raise TeachingImageError("generation_failed", "fixture failure")
         return _artifact(request.asset_id, request.seed)
 
@@ -123,10 +125,15 @@ def test_run_continues_after_one_case_failure_and_resumes_idempotently(
     assert state.results[f"{selected[1]}@260102"].status == "succeeded"
     assert len(calls) == 2
 
-    monkeypatch.setattr(benchmark, "_result_is_reusable", lambda *_args: True)
+    fail_apple = False
     resumed = benchmark.run_benchmark(SPEC_PATH, output, case_ids=selected, max_attempts=1)
     assert resumed.status == "completed"
-    assert len(calls) == 2
+    assert resumed.results[f"{selected[0]}@260101"].status == "succeeded"
+    assert len(calls) == 3
+
+    idempotent = benchmark.run_benchmark(SPEC_PATH, output, case_ids=selected, max_attempts=1)
+    assert idempotent.status == "completed"
+    assert len(calls) == 3
 
 
 def test_identity_change_blocks_unfinished_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

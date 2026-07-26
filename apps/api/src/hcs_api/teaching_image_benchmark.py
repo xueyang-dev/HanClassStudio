@@ -585,8 +585,10 @@ def run_benchmark(
                 state.updated_at = _iso()
                 _write_json(state_path, state.model_dump(mode="json", by_alias=True))
                 raise BenchmarkBlockedError(state.block.code, state.block.message)
+        was_completed = state.status == "completed"
         state.status = "running"
     else:
+        was_completed = False
         observed = _capture_identity()
         now = _iso()
         state = BenchmarkRunState(
@@ -615,6 +617,11 @@ def run_benchmark(
                 state.results[key] = result
                 if _result_is_reusable(state, result, case, project_dir):
                     continue
+                if was_completed and result.status in {"failed", "invalidated"}:
+                    # A completed run is a terminal snapshot.  A later invocation
+                    # is an explicit retry of its failed/invalidated cases, while
+                    # a paused run keeps its cumulative attempt count for resume.
+                    result.attempts = 0
                 if result.status == "succeeded":
                     result.status = "invalidated"
                     result.artifact = None
@@ -800,7 +807,12 @@ function render(){{
  for(const checkbox of article.querySelectorAll('.failure input')) checkbox.addEventListener('change',e=>{{r.failure_labels=[...article.querySelectorAll('.failure input:checked')].map(x=>x.value);}});
  for(const select of article.querySelectorAll('[data-decision]')) select.addEventListener('change',e=>r[e.target.dataset.decision]=e.target.value===''?null:e.target.value==='true');
  article.querySelector('[data-notes]').addEventListener('input',e=>r.notes=e.target.value);
- article.querySelector('[data-review]').addEventListener('click',()=>{{r.review_state='reviewed'; article.querySelector('[data-status]').textContent=' reviewed'; article.querySelector('[data-status]').className='reviewed';}});
+ article.querySelector('[data-review]').addEventListener('click',()=>{{
+  const complete=scoreFields.every(field=>Number.isInteger(r[field])&&r[field]>=1&&r[field]<=5)
+    &&typeof r.regeneration_required==='boolean'&&typeof r.direct_courseware_use==='boolean';
+  if(!complete){{window.alert('请先完成全部评分和两个使用决策，再标记已评审。');return;}}
+  r.review_state='reviewed'; article.querySelector('[data-status]').textContent=' reviewed'; article.querySelector('[data-status]').className='reviewed';
+ }});
  root.appendChild(article); }}
  document.querySelector('#count').textContent=` ${{cards.length}} 张待评审图片`;
 }}
