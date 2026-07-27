@@ -539,7 +539,22 @@ def aggregate_report(spec: dict[str, Any], state: dict[str, Any], output_dir: Pa
             report["candidate_results"][cid] = {"total": len(subset), "succeeded": sum(item["status"] == "succeeded" for item in subset), "failed": sum(item["status"] == "failed" for item in subset), "variants": {}}
             for variant in spec["variants"]:
                 v = [item for item in subset if item["variant_id"] == variant["id"]]
-                durations = [item["result"]["technical"].get("duration_seconds") for item in v if item.get("result") and item["result"]["technical"].get("duration_seconds") is not None]
-                report["candidate_results"][cid]["variants"][variant["id"]] = {"total": len(v), "succeeded": sum(item["status"] == "succeeded" for item in v), "failed": sum(item["status"] == "failed" for item in v), "mean_duration_seconds": (sum(durations) / len(durations) if durations else None)}
+                successful = [item for item in v if item.get("status") == "succeeded" and item.get("result")]
+                technical = [item["result"].get("technical", {}) for item in successful]
+                durations = [item.get("duration_seconds") for item in technical if item.get("duration_seconds") is not None]
+                driver_allocations = [item.get("mps_after", {}).get("driver_allocated_bytes") for item in technical if item.get("mps_after", {}).get("driver_allocated_bytes") is not None]
+                rss_after = [item.get("rss_after_bytes") for item in technical if item.get("rss_after_bytes") is not None]
+                report["candidate_results"][cid]["variants"][variant["id"]] = {
+                    "total": len(v),
+                    "succeeded": sum(item["status"] == "succeeded" for item in v),
+                    "failed": sum(item["status"] == "failed" for item in v),
+                    "mean_duration_seconds": (sum(durations) / len(durations) if durations else None),
+                    "duration_min_seconds": min(durations) if durations else None,
+                    "duration_max_seconds": max(durations) if durations else None,
+                    "max_mps_driver_allocated_bytes": max(driver_allocations) if driver_allocations else None,
+                    "max_rss_after_bytes": max(rss_after) if rss_after else None,
+                    "near_solid_warnings": sum(bool(item.get("near_solid_warning")) for item in technical),
+                    "technical_success_rate": (len(successful) / len(v) if v else None),
+                }
     write_json(output_dir / "model-evaluation-report.json", report)
     return report

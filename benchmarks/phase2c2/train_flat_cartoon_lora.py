@@ -11,12 +11,14 @@ from pathlib import Path
 
 
 def build_command(args: argparse.Namespace) -> list[str]:
-    script = args.diffusers_source / "examples/text_to_image/train_text_to_image_lora_sdxl.py"
+    script = args.diffusers_source.resolve() / "examples/text_to_image/train_text_to_image_lora_sdxl.py"
+    python_path = args.python if args.python.is_absolute() else (Path.cwd() / args.python).absolute()
     if not script.is_file():
         raise SystemExit(f"official Diffusers trainer is missing: {script}")
     return [
-        str(args.python), "-m", "accelerate.commands.launch",
+        str(python_path), "-m", "accelerate.commands.launch",
         "--num_processes", "1",
+        "--mixed_precision", "fp16",
         str(script),
         "--pretrained_model_name_or_path", str(args.model_dir.resolve()),
         "--train_data_dir", str(args.dataset_dir.resolve()),
@@ -37,9 +39,29 @@ def build_command(args: argparse.Namespace) -> list[str]:
         "--rank", "4",
         "--seed", "4242",
         "--output_dir", str(args.output_dir.resolve()),
-        "--report_to", "none",
+        "--report_to", "tensorboard",
         "--dataloader_num_workers", "0",
     ]
+
+
+def ensure_training_aliases(model_dir: Path) -> None:
+    """The official SDXL trainer asks Transformers for model.safetensors.
+
+    The pinned snapshot intentionally keeps only the fp16 variant.  Hardlinks
+    expose the same bytes under Transformers' expected names without doubling
+    disk use or changing the downloaded model content.
+    """
+    aliases = (
+        ("text_encoder", "model.fp16.safetensors", "model.safetensors"),
+        ("text_encoder_2", "model.fp16.safetensors", "model.safetensors"),
+        ("unet", "diffusion_pytorch_model.fp16.safetensors", "diffusion_pytorch_model.safetensors"),
+        ("vae", "diffusion_pytorch_model.fp16.safetensors", "diffusion_pytorch_model.safetensors"),
+    )
+    for component, source_name, target_name in aliases:
+        source = model_dir / component / source_name
+        target = model_dir / component / target_name
+        if source.is_file() and not target.exists():
+            os.link(source, target)
 
 
 def main() -> None:
@@ -52,6 +74,7 @@ def main() -> None:
     parser.add_argument("--max-train-steps", type=int, default=12)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
+    ensure_training_aliases(args.model_dir)
     command = build_command(args)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     (args.output_dir / "command.json").write_text(json.dumps({"command": command, "created_at": time.time()}, indent=2) + "\n", encoding="utf-8")

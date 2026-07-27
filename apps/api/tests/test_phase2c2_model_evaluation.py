@@ -94,4 +94,7 @@ def test_runner_continues_after_failure_and_retries(tmp_path: Path) -> None:
     assert state["status"] == "completed"
     report = aggregate_report(spec, state, output)
     assert report["failed"] == 0
+    variant_report = report["candidate_results"]["ssd-1b"]["variants"]["base"]
+    assert variant_report["technical_success_rate"] == 1.0
+    assert variant_report["mean_duration_seconds"] == 0.1
     assert sha256_json(identity) == state["identity_sha256"]
