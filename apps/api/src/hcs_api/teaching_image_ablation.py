@@ -336,6 +336,7 @@ def _request_for(case: AblationCase, config: AblationConfig, seed: int) -> Teach
             "ablation:phase2c1-sd15-ablation",
             f"case:{case.case_id}",
             f"config:{config.config_id}",
+            f"prompt-profile:{config.prompt_profile_id}",
             f"seed:{seed}",
         ],
     )
