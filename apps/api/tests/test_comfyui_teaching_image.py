@@ -256,6 +256,31 @@ def test_executor_binds_history_to_exact_job_graph_client_and_output(
     assert len(viewed) == 1
 
 
+def test_executor_cancels_current_job_when_batch_is_interrupted(monkeypatch) -> None:
+    _ready_runtime(monkeypatch)
+    plan = images.compile_teaching_image_request(
+        _request(), model_record=_record(), workflow=load_workflow_pack()
+    )
+    submitted: dict[str, object] = {}
+    cancelled: list[str] = []
+
+    def fake_json(_port, method, path, **kwargs):
+        if method == "POST" and path == "/prompt":
+            submitted.update(kwargs["payload"])
+            return {"prompt_id": submitted["prompt_id"], "node_errors": {}}
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(images, "_http_json", fake_json)
+    monkeypatch.setattr(
+        images,
+        "_cancel_job_if_still_owned",
+        lambda _plan, prompt_id: cancelled.append(prompt_id),
+    )
+    with pytest.raises(KeyboardInterrupt):
+        images._execute_fixed_plan(plan, 8188, 16 * 1024**2)
+    assert cancelled == [submitted["prompt_id"]]
+
+
 @pytest.mark.parametrize(
     "mismatch",
     ["client", "graph", "prior_output", "path_traversal"],

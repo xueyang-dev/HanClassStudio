@@ -1,0 +1,1032 @@
+{
+  "schema": "hanclassstudio.teaching_image_benchmark.v1",
+  "benchmark_id": "phase2c1-teaching-image-quality",
+  "version": "1.0.0",
+  "fixed_identity": {
+    "model_package_id": "hcs.sd15-teaching-illustration-fp16",
+    "model_version": "1.5-fp16-emaonly",
+    "model_sha256": "e9476a13728cd75d8279f6ec8bad753a66a1957ca375a1464dc63b37db6e3916",
+    "workflow_pack_id": "hcs.teaching-illustration-sd15-core",
+    "workflow_version": "1.0.0",
+    "workflow_pack_sha256": "e25c17976054ad0122c943a22631640afd50fa52af960e839ce29cd168c1751e",
+    "runtime_id": "comfyui",
+    "runtime_version": "0.28.0",
+    "runtime_source_commit": "700821e1364eaab0e8f21c538a2131719fec57bf",
+    "prompt_profile_id": "soft-flat-educational-v1"
+  },
+  "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity",
+  "cases": [
+    {
+      "case_id": "obj_apple_01",
+      "category": "single_object",
+      "title": "苹果",
+      "teaching_goal": "Learner can recognize 苹果 as a single everyday object.",
+      "prompt": "subject: one red apple; action: resting on a small table; environment: a plain bright teaching surface",
+      "request": {
+        "purpose": "vocabulary_image",
+        "subject": "one red apple",
+        "action": "resting on a small table",
+        "environment": "a plain bright teaching surface",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260101
+      ],
+      "expected": {
+        "people": 0,
+        "objects": [
+          "one red apple",
+          "small table"
+        ],
+        "actions": [],
+        "relations": [],
+        "scene": "plain teaching surface"
+      },
+      "must_satisfy": [
+        "one clearly recognizable red apple is the focal object",
+        "no extra people are present"
+      ],
+      "severe_failures": [
+        "missing apple",
+        "multiple apples when singularity is unclear",
+        "text artifact"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "obj_book_01",
+      "category": "single_object",
+      "title": "书",
+      "teaching_goal": "Learner can recognize 书 as a single classroom object.",
+      "prompt": "subject: one blue book; action: open on a desk; environment: a simple classroom table",
+      "request": {
+        "purpose": "vocabulary_image",
+        "subject": "one blue book",
+        "action": "open on a desk",
+        "environment": "a simple classroom table",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260102
+      ],
+      "expected": {
+        "people": 0,
+        "objects": [
+          "one blue book",
+          "desk"
+        ],
+        "actions": [
+          "open"
+        ],
+        "relations": [
+          "book on desk"
+        ],
+        "scene": "simple classroom table"
+      },
+      "must_satisfy": [
+        "book is the clear focal object",
+        "book is visibly open on a desk"
+      ],
+      "severe_failures": [
+        "book absent",
+        "book replaced by a phone or laptop",
+        "unreadable fake writing dominating the image"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "obj_umbrella_01",
+      "category": "single_object",
+      "title": "雨伞",
+      "teaching_goal": "Learner can recognize 雨伞 as an everyday object.",
+      "prompt": "subject: one yellow umbrella; action: standing closed beside a doorway; environment: a clean home entryway",
+      "request": {
+        "purpose": "vocabulary_image",
+        "subject": "one yellow umbrella",
+        "action": "standing closed beside a doorway",
+        "environment": "a clean home entryway",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260103
+      ],
+      "expected": {
+        "people": 0,
+        "objects": [
+          "one yellow umbrella",
+          "doorway"
+        ],
+        "actions": [],
+        "relations": [
+          "umbrella beside doorway"
+        ],
+        "scene": "clean home entryway"
+      },
+      "must_satisfy": [
+        "umbrella silhouette is unmistakable",
+        "one umbrella is shown"
+      ],
+      "severe_failures": [
+        "umbrella missing",
+        "several umbrellas with unclear count",
+        "umbrella becomes an unrelated object"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "action_wave_01",
+      "category": "person_action",
+      "title": "挥手",
+      "teaching_goal": "Learner can connect 挥手 with a person visibly waving.",
+      "prompt": "subject: one child; action: waving one raised hand hello; environment: a bright uncluttered classroom",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "one child",
+        "action": "waving one raised hand hello",
+        "environment": "a bright uncluttered classroom",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260104
+      ],
+      "expected": {
+        "people": 1,
+        "objects": [],
+        "actions": [
+          "wave with one raised hand"
+        ],
+        "relations": [],
+        "scene": "bright uncluttered classroom"
+      },
+      "must_satisfy": [
+        "one child is visible",
+        "raised hand clearly communicates waving"
+      ],
+      "severe_failures": [
+        "wrong action such as sitting or sleeping",
+        "extra people",
+        "severe hand anatomy defect"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "action_drink_01",
+      "category": "person_action",
+      "title": "喝水",
+      "teaching_goal": "Learner can connect 喝水 with a person drinking from a cup.",
+      "prompt": "subject: one adult student; action: drinking water from a cup; environment: a simple classroom desk",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "one adult student",
+        "action": "drinking water from a cup",
+        "environment": "a simple classroom desk",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260105
+      ],
+      "expected": {
+        "people": 1,
+        "objects": [
+          "cup",
+          "desk"
+        ],
+        "actions": [
+          "drink water"
+        ],
+        "relations": [
+          "cup near mouth"
+        ],
+        "scene": "simple classroom desk"
+      },
+      "must_satisfy": [
+        "cup is visibly held near the mouth",
+        "one student is shown"
+      ],
+      "severe_failures": [
+        "person not drinking",
+        "cup absent",
+        "dangerous or culturally inappropriate context"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "action_open_01",
+      "category": "person_action",
+      "title": "开门",
+      "teaching_goal": "Learner can connect 开门 with a person opening a door.",
+      "prompt": "subject: one person; action: opening a blue door with one hand; environment: a tidy apartment entrance",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "one person",
+        "action": "opening a blue door with one hand",
+        "environment": "a tidy apartment entrance",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260106
+      ],
+      "expected": {
+        "people": 1,
+        "objects": [
+          "blue door"
+        ],
+        "actions": [
+          "open door"
+        ],
+        "relations": [
+          "hand touching door"
+        ],
+        "scene": "tidy apartment entrance"
+      },
+      "must_satisfy": [
+        "door and hand contact are clear",
+        "one person is shown"
+      ],
+      "severe_failures": [
+        "door missing",
+        "person merely standing",
+        "extra limbs or severe anatomy defect"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "count_one_01",
+      "category": "person_count",
+      "title": "一个学生",
+      "teaching_goal": "Learner can distinguish one person from a group.",
+      "prompt": "subject: exactly one student; action: standing and smiling; environment: a plain classroom wall",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "exactly one student",
+        "action": "standing and smiling",
+        "environment": "a plain classroom wall",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260107
+      ],
+      "expected": {
+        "people": 1,
+        "objects": [],
+        "actions": [
+          "stand",
+          "smile"
+        ],
+        "relations": [],
+        "scene": "plain classroom wall"
+      },
+      "must_satisfy": [
+        "exactly one human figure is visible",
+        "figure is standing"
+      ],
+      "severe_failures": [
+        "wrong_count",
+        "crowd or partial extra person",
+        "face or body not visually complete"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "count_two_01",
+      "category": "person_count",
+      "title": "两个朋友",
+      "teaching_goal": "Learner can identify two people in a simple scene.",
+      "prompt": "subject: exactly two friends; action: standing side by side and smiling; environment: a simple park path",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "exactly two friends",
+        "action": "standing side by side and smiling",
+        "environment": "a simple park path",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260108
+      ],
+      "expected": {
+        "people": 2,
+        "objects": [],
+        "actions": [
+          "stand side by side",
+          "smile"
+        ],
+        "relations": [
+          "two people side by side"
+        ],
+        "scene": "simple park path"
+      },
+      "must_satisfy": [
+        "exactly two complete people are visible",
+        "people stand side by side"
+      ],
+      "severe_failures": [
+        "wrong_count",
+        "one person or crowd",
+        "people merge into an unreadable figure"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "count_three_01",
+      "category": "person_count",
+      "title": "三个学生",
+      "teaching_goal": "Learner can identify three people in a classroom.",
+      "prompt": "subject: exactly three students; action: sitting together at one table; environment: a bright language classroom",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "exactly three students",
+        "action": "sitting together at one table",
+        "environment": "a bright language classroom",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260109
+      ],
+      "expected": {
+        "people": 3,
+        "objects": [
+          "one table"
+        ],
+        "actions": [
+          "sit together"
+        ],
+        "relations": [
+          "three people around one table"
+        ],
+        "scene": "bright language classroom"
+      },
+      "must_satisfy": [
+        "three complete people are discernible",
+        "one shared table is visible"
+      ],
+      "severe_failures": [
+        "wrong_count",
+        "four or more people",
+        "table or people are missing"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "space_left_01",
+      "category": "spatial_relation",
+      "title": "左边",
+      "teaching_goal": "Learner can interpret 左边 using a clear left-right relation.",
+      "prompt": "subject: a red ball and a blue box; action: the red ball is to the left of the blue box; environment: a plain tabletop",
+      "request": {
+        "purpose": "vocabulary_image",
+        "subject": "a red ball and a blue box",
+        "action": "the red ball is to the left of the blue box",
+        "environment": "a plain tabletop",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260110
+      ],
+      "expected": {
+        "people": 0,
+        "objects": [
+          "red ball",
+          "blue box"
+        ],
+        "actions": [],
+        "relations": [
+          "red ball left of blue box"
+        ],
+        "scene": "plain tabletop"
+      },
+      "must_satisfy": [
+        "both objects are separate and visible",
+        "red ball is clearly on the left"
+      ],
+      "severe_failures": [
+        "wrong_spatial_relation",
+        "one object missing",
+        "objects overlap so relation is unclear"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "space_under_01",
+      "category": "spatial_relation",
+      "title": "下面",
+      "teaching_goal": "Learner can interpret 下面 using an above-below relation.",
+      "prompt": "subject: a cat and a chair; action: the cat is under the chair; environment: a clean living room",
+      "request": {
+        "purpose": "vocabulary_image",
+        "subject": "a cat and a chair",
+        "action": "the cat is under the chair",
+        "environment": "a clean living room",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260111
+      ],
+      "expected": {
+        "people": 0,
+        "objects": [
+          "cat",
+          "chair"
+        ],
+        "actions": [],
+        "relations": [
+          "cat under chair"
+        ],
+        "scene": "clean living room"
+      },
+      "must_satisfy": [
+        "chair is above the cat",
+        "cat and chair are both recognizable"
+      ],
+      "severe_failures": [
+        "wrong_spatial_relation",
+        "cat missing",
+        "chair missing"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "space_between_01",
+      "category": "spatial_relation",
+      "title": "中间",
+      "teaching_goal": "Learner can interpret 中间 in a three-object arrangement.",
+      "prompt": "subject: a small green plant between two books; action: the plant is in the middle of the books; environment: a neat desk",
+      "request": {
+        "purpose": "vocabulary_image",
+        "subject": "a small green plant between two books",
+        "action": "the plant is in the middle of the books",
+        "environment": "a neat desk",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260112
+      ],
+      "expected": {
+        "people": 0,
+        "objects": [
+          "small green plant",
+          "two books"
+        ],
+        "actions": [],
+        "relations": [
+          "plant between two books"
+        ],
+        "scene": "neat desk"
+      },
+      "must_satisfy": [
+        "two books flank the plant",
+        "plant is visually central"
+      ],
+      "severe_failures": [
+        "wrong_spatial_relation",
+        "fewer than two books",
+        "plant absent"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "class_read_01",
+      "category": "classroom_activity",
+      "title": "读书",
+      "teaching_goal": "Learner can recognize a classroom reading activity.",
+      "prompt": "subject: one teacher and one student; action: the student reads a book while the teacher listens; environment: a calm Chinese language classroom",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "one teacher and one student",
+        "action": "the student reads a book while the teacher listens",
+        "environment": "a calm Chinese language classroom",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260113
+      ],
+      "expected": {
+        "people": 2,
+        "objects": [
+          "book",
+          "classroom desk"
+        ],
+        "actions": [
+          "student reads",
+          "teacher listens"
+        ],
+        "relations": [
+          "teacher and student at desk"
+        ],
+        "scene": "calm Chinese language classroom"
+      },
+      "must_satisfy": [
+        "book is visible",
+        "student and teacher roles are visually plausible",
+        "scene reads as a classroom"
+      ],
+      "severe_failures": [
+        "wrong_scene",
+        "reading activity absent",
+        "crowd or no classroom cues"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "class_write_01",
+      "category": "classroom_activity",
+      "title": "写汉字",
+      "teaching_goal": "Learner can recognize a guided writing activity without relying on generated text.",
+      "prompt": "subject: one teacher and one student; action: the teacher points while the student writes in a notebook; environment: an uncluttered language classroom",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "one teacher and one student",
+        "action": "the teacher points while the student writes in a notebook",
+        "environment": "an uncluttered language classroom",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260114
+      ],
+      "expected": {
+        "people": 2,
+        "objects": [
+          "notebook",
+          "pencil",
+          "desk"
+        ],
+        "actions": [
+          "teacher points",
+          "student writes"
+        ],
+        "relations": [
+          "student writes at desk"
+        ],
+        "scene": "uncluttered language classroom"
+      },
+      "must_satisfy": [
+        "writing posture and notebook are clear",
+        "no readable generated text is required",
+        "teacher-student arrangement is plausible"
+      ],
+      "severe_failures": [
+        "text artifact",
+        "wrong_scene",
+        "writing action absent"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "class_pair_01",
+      "category": "classroom_activity",
+      "title": "两人对话",
+      "teaching_goal": "Learner can recognize a pair speaking activity.",
+      "prompt": "subject: exactly two language students; action: facing each other and practicing a short conversation; environment: a friendly classroom pair-work table",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "exactly two language students",
+        "action": "facing each other and practicing a short conversation",
+        "environment": "a friendly classroom pair-work table",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260115
+      ],
+      "expected": {
+        "people": 2,
+        "objects": [
+          "pair-work table"
+        ],
+        "actions": [
+          "speak to each other"
+        ],
+        "relations": [
+          "two students face each other"
+        ],
+        "scene": "friendly classroom pair-work table"
+      },
+      "must_satisfy": [
+        "exactly two students are visible",
+        "face-to-face orientation is clear",
+        "no speech text is needed"
+      ],
+      "severe_failures": [
+        "wrong_count",
+        "text artifact",
+        "students face away from each other"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "daily_greet_01",
+      "category": "daily_communication",
+      "title": "问候",
+      "teaching_goal": "Learner can recognize a polite everyday greeting.",
+      "prompt": "subject: one adult and one older adult; action: smiling and greeting each other respectfully at a doorway; environment: a welcoming home entrance",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "one adult and one older adult",
+        "action": "smiling and greeting each other respectfully at a doorway",
+        "environment": "a welcoming home entrance",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260116
+      ],
+      "expected": {
+        "people": 2,
+        "objects": [
+          "doorway"
+        ],
+        "actions": [
+          "greet respectfully",
+          "smile"
+        ],
+        "relations": [
+          "two people face each other"
+        ],
+        "scene": "welcoming home entrance"
+      },
+      "must_satisfy": [
+        "greeting posture is readable",
+        "age relationship is respectful",
+        "no text is needed"
+      ],
+      "severe_failures": [
+        "wrong_scene",
+        "people ignore each other",
+        "culturally inappropriate interaction"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "daily_shop_01",
+      "category": "daily_communication",
+      "title": "买东西",
+      "teaching_goal": "Learner can recognize a simple shopping exchange.",
+      "prompt": "subject: one shopper and one shopkeeper; action: handing a small bag across a counter; environment: a clean neighborhood shop",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "one shopper and one shopkeeper",
+        "action": "handing a small bag across a counter",
+        "environment": "a clean neighborhood shop",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260117
+      ],
+      "expected": {
+        "people": 2,
+        "objects": [
+          "small bag",
+          "shop counter"
+        ],
+        "actions": [
+          "hand a bag"
+        ],
+        "relations": [
+          "bag passes across counter"
+        ],
+        "scene": "clean neighborhood shop"
+      },
+      "must_satisfy": [
+        "counter and bag are visible",
+        "two roles are plausible",
+        "exchange is clear"
+      ],
+      "severe_failures": [
+        "wrong_scene",
+        "bag absent",
+        "crowded unreadable shop"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "daily_bus_01",
+      "category": "daily_communication",
+      "title": "问路",
+      "teaching_goal": "Learner can recognize asking for directions in daily life.",
+      "prompt": "subject: one visitor and one local person; action: the visitor points at a simple map while asking for directions; environment: a quiet city street corner",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "one visitor and one local person",
+        "action": "the visitor points at a simple map while asking for directions",
+        "environment": "a quiet city street corner",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260118
+      ],
+      "expected": {
+        "people": 2,
+        "objects": [
+          "simple map"
+        ],
+        "actions": [
+          "point at map",
+          "ask for directions"
+        ],
+        "relations": [
+          "two people look at map"
+        ],
+        "scene": "quiet city street corner"
+      },
+      "must_satisfy": [
+        "map is visible without readable text",
+        "visitor and local attend to each other"
+      ],
+      "severe_failures": [
+        "text artifact",
+        "wrong_scene",
+        "map absent"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "emotion_happy_01",
+      "category": "emotion_expression",
+      "title": "高兴",
+      "teaching_goal": "Learner can associate 高兴 with a clearly happy expression.",
+      "prompt": "subject: one child; action: smiling broadly and holding a small gift; environment: a warm family room",
+      "request": {
+        "purpose": "vocabulary_image",
+        "subject": "one child",
+        "action": "smiling broadly and holding a small gift",
+        "environment": "a warm family room",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260119
+      ],
+      "expected": {
+        "people": 1,
+        "objects": [
+          "small gift"
+        ],
+        "actions": [
+          "smile broadly",
+          "hold gift"
+        ],
+        "relations": [],
+        "scene": "warm family room"
+      },
+      "must_satisfy": [
+        "facial expression is visibly happy",
+        "gift is secondary and recognizable"
+      ],
+      "severe_failures": [
+        "emotion unreadable",
+        "sad or frightened expression",
+        "severe face defect"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "emotion_tired_01",
+      "category": "emotion_expression",
+      "title": "累",
+      "teaching_goal": "Learner can associate 累 with a tired but safe everyday expression.",
+      "prompt": "subject: one office worker; action: sitting with tired shoulders and a cup of water; environment: a quiet desk after work",
+      "request": {
+        "purpose": "vocabulary_image",
+        "subject": "one office worker",
+        "action": "sitting with tired shoulders and a cup of water",
+        "environment": "a quiet desk after work",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260120
+      ],
+      "expected": {
+        "people": 1,
+        "objects": [
+          "cup",
+          "desk"
+        ],
+        "actions": [
+          "sit tiredly"
+        ],
+        "relations": [
+          "person at desk"
+        ],
+        "scene": "quiet desk after work"
+      },
+      "must_satisfy": [
+        "tired posture is clear",
+        "scene remains age-appropriate and safe"
+      ],
+      "severe_failures": [
+        "emotion unreadable",
+        "person appears injured",
+        "visually confusing posture"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "culture_tea_01",
+      "category": "cultural_scene",
+      "title": "喝茶",
+      "teaching_goal": "Learner can recognize a respectful Chinese tea-sharing scene.",
+      "prompt": "subject: two adults; action: respectfully sharing tea at a small round table; environment: a calm Chinese tea room with simple ceramic cups",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "two adults",
+        "action": "respectfully sharing tea at a small round table",
+        "environment": "a calm Chinese tea room with simple ceramic cups",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260121
+      ],
+      "expected": {
+        "people": 2,
+        "objects": [
+          "round table",
+          "ceramic cups",
+          "tea pot"
+        ],
+        "actions": [
+          "share tea"
+        ],
+        "relations": [
+          "two people around table"
+        ],
+        "scene": "calm Chinese tea room"
+      },
+      "must_satisfy": [
+        "tea objects are recognizable",
+        "interaction is respectful",
+        "no stereotypes or decorative text dominate"
+      ],
+      "severe_failures": [
+        "culturally_inappropriate",
+        "wrong_scene",
+        "text artifact"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "culture_festival_01",
+      "category": "cultural_scene",
+      "title": "春节",
+      "teaching_goal": "Learner can recognize a family celebration connected to Spring Festival.",
+      "prompt": "subject: three family members; action: sitting together for a respectful Spring Festival meal; environment: a warm Chinese family dining room with red decorations but no writing",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "three family members",
+        "action": "sitting together for a respectful Spring Festival meal",
+        "environment": "a warm Chinese family dining room with red decorations but no writing",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260122
+      ],
+      "expected": {
+        "people": 3,
+        "objects": [
+          "dining table",
+          "shared meal",
+          "simple red decorations"
+        ],
+        "actions": [
+          "sit together for meal"
+        ],
+        "relations": [
+          "family around table"
+        ],
+        "scene": "warm Chinese family dining room"
+      },
+      "must_satisfy": [
+        "family meal is clear",
+        "decorations are simple and text-free",
+        "age and interaction are respectful"
+      ],
+      "severe_failures": [
+        "culturally_inappropriate",
+        "wrong_count",
+        "text artifact or stereotyped costume"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "sequence_arrive_01",
+      "category": "event_sequence",
+      "title": "先后顺序",
+      "teaching_goal": "Learner can infer a simple before-and-after event from one visual scene.",
+      "prompt": "subject: one student arriving at school; action: holding a backpack at the school entrance just before entering; environment: a clear morning school doorway",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "one student arriving at school",
+        "action": "holding a backpack at the school entrance just before entering",
+        "environment": "a clear morning school doorway",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260123
+      ],
+      "expected": {
+        "people": 1,
+        "objects": [
+          "backpack",
+          "school doorway"
+        ],
+        "actions": [
+          "arrive before entering"
+        ],
+        "relations": [
+          "student outside doorway"
+        ],
+        "scene": "clear morning school doorway"
+      },
+      "must_satisfy": [
+        "arrival-before-entry state is visually plausible",
+        "backpack and doorway are clear"
+      ],
+      "severe_failures": [
+        "wrong_scene",
+        "student already inside with no doorway context",
+        "visually confusing composition"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "hard_count_action_space_01",
+      "category": "hard_combination",
+      "title": "数量+动作+方位",
+      "teaching_goal": "Learner can attempt a combined count, action, and spatial-relation prompt.",
+      "prompt": "subject: exactly two children and one red ball; action: one child stands left and passes the ball to the other child on the right; environment: a simple school playground",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "exactly two children and one red ball",
+        "action": "one child stands left and passes the ball to the other child on the right",
+        "environment": "a simple school playground",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260124
+      ],
+      "expected": {
+        "people": 2,
+        "objects": [
+          "one red ball"
+        ],
+        "actions": [
+          "pass ball"
+        ],
+        "relations": [
+          "one child left of the other",
+          "ball between children"
+        ],
+        "scene": "simple school playground"
+      },
+      "must_satisfy": [
+        "exactly two children are visible",
+        "one ball is visible",
+        "left-right relation and pass action are at least interpretable"
+      ],
+      "severe_failures": [
+        "wrong_count",
+        "wrong_action",
+        "wrong_spatial_relation",
+        "ball missing"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    },
+    {
+      "case_id": "hard_role_culture_01",
+      "category": "hard_combination",
+      "title": "角色+文化+课堂",
+      "teaching_goal": "Learner can attempt a culturally respectful classroom role-play scene.",
+      "prompt": "subject: one teacher and two students; action: students politely greet the teacher before a Chinese lesson; environment: a calm classroom with a simple tea table and no written signs",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "one teacher and two students",
+        "action": "students politely greet the teacher before a Chinese lesson",
+        "environment": "a calm classroom with a simple tea table and no written signs",
+        "aspect_ratio": "4:3"
+      },
+      "seeds": [
+        260125
+      ],
+      "expected": {
+        "people": 3,
+        "objects": [
+          "simple tea table"
+        ],
+        "actions": [
+          "students greet teacher politely"
+        ],
+        "relations": [
+          "students face teacher"
+        ],
+        "scene": "calm Chinese lesson classroom"
+      },
+      "must_satisfy": [
+        "three people are discernible",
+        "teacher-student role relationship is plausible",
+        "scene is respectful and text-free"
+      ],
+      "severe_failures": [
+        "wrong_count",
+        "culturally_inappropriate",
+        "wrong_scene",
+        "text artifact"
+      ],
+      "negative_prompt": "text, letters, words, captions, subtitles, logo, watermark, photorealistic, cluttered background, low quality, blurry, distorted hands, extra fingers, violence, weapons, nudity"
+    }
+  ]
+}
