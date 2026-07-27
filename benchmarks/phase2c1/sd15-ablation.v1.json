@@ -1,0 +1,195 @@
+{
+  "schema": "hanclassstudio.teaching_image_ablation.v1",
+  "experiment_id": "phase2c1-sd15-ablation",
+  "version": "1.0.0",
+  "fixed_identity": {
+    "model_package_id": "hcs.sd15-teaching-illustration-fp16",
+    "model_version": "1.5-fp16-emaonly",
+    "model_sha256": "e9476a13728cd75d8279f6ec8bad753a66a1957ca375a1464dc63b37db6e3916",
+    "workflow_pack_id": "hcs.teaching-illustration-sd15-core",
+    "workflow_version": "1.0.0",
+    "workflow_pack_sha256": "e25c17976054ad0122c943a22631640afd50fa52af960e839ce29cd168c1751e",
+    "runtime_id": "comfyui",
+    "runtime_version": "0.28.0",
+    "runtime_source_commit": "700821e1364eaab0e8f21c538a2131719fec57bf",
+    "prompt_profile_id": "soft-flat-educational-v1"
+  },
+  "configurations": [
+    {
+      "config_id": "A",
+      "name": "current-baseline",
+      "sampler_name": "euler",
+      "scheduler": "normal",
+      "steps": 20,
+      "cfg": 7.0,
+      "prompt_profile_id": "soft-flat-educational-v1",
+      "positive_prefix": null,
+      "positive_suffix": null,
+      "negative_prompt": null
+    },
+    {
+      "config_id": "B",
+      "name": "sampling-only",
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "steps": 30,
+      "cfg": 6.0,
+      "prompt_profile_id": "soft-flat-educational-v1",
+      "positive_prefix": null,
+      "positive_suffix": null,
+      "negative_prompt": null
+    },
+    {
+      "config_id": "C",
+      "name": "sampling-plus-clean-modern-prompt",
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "steps": 30,
+      "cfg": 6.0,
+      "prompt_profile_id": "ablation-clean-modern-v1",
+      "positive_prefix": "clean modern educational illustration, clear visual hierarchy, simple natural shapes, balanced composition, soft controlled colors, clear separation between people and objects, plain background, no text",
+      "positive_suffix": "clear focal subject, readable action, uncluttered teaching image, age-appropriate, culturally respectful",
+      "negative_prompt": "text, letters, caption, watermark, logo, extra limbs, fused hands, malformed hands, duplicate people, merged bodies, cropped subjects, distorted furniture, blurry, low resolution, oversaturated"
+    }
+  ],
+  "cases": [
+    {
+      "case_id": "obj_apple_01",
+      "category": "single_object",
+      "teaching_goal": "Learner can recognize 苹果 as a single everyday object.",
+      "prompt": "subject: one red apple; action: resting on a small table; environment: a plain bright teaching surface",
+      "request": {
+        "purpose": "vocabulary_image",
+        "subject": "one red apple",
+        "action": "resting on a small table",
+        "environment": "a plain bright teaching surface",
+        "aspect_ratio": "4:3"
+      },
+      "expected": {
+        "people": 0,
+        "objects": ["one red apple", "small table"],
+        "actions": [],
+        "relations": [],
+        "scene": "plain teaching surface"
+      },
+      "must_satisfy": ["one clearly recognizable red apple is the focal object", "no extra people are present"],
+      "severe_failures": ["missing apple", "multiple competing objects dominate", "unreadable image"],
+      "seeds": [260101, 260201, 260301]
+    },
+    {
+      "case_id": "space_between_01",
+      "category": "spatial_relation",
+      "teaching_goal": "Learner can interpret 中间 in a three-object arrangement.",
+      "prompt": "subject: a small green plant between two books; action: the plant is in the middle of the books; environment: a neat desk",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "a small green plant between two books",
+        "action": "the plant is in the middle of the books",
+        "environment": "a neat desk",
+        "aspect_ratio": "4:3"
+      },
+      "expected": {
+        "people": 0,
+        "objects": ["small green plant", "two books"],
+        "actions": [],
+        "relations": ["plant between two books"],
+        "scene": "neat desk"
+      },
+      "must_satisfy": ["two books flank the plant", "plant is visually central"],
+      "severe_failures": ["plant not between books", "missing book", "ambiguous arrangement"],
+      "seeds": [260112, 260212, 260312]
+    },
+    {
+      "case_id": "daily_greet_01",
+      "category": "two_person_communication",
+      "teaching_goal": "Learner can recognize a polite everyday greeting.",
+      "prompt": "subject: one adult and one older adult; action: smiling and greeting each other respectfully at a doorway; environment: a welcoming home entrance",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "one adult and one older adult",
+        "action": "smiling and greeting each other respectfully at a doorway",
+        "environment": "a welcoming home entrance",
+        "aspect_ratio": "4:3"
+      },
+      "expected": {
+        "people": 2,
+        "objects": ["doorway"],
+        "actions": ["greet respectfully", "smile"],
+        "relations": ["two people face each other"],
+        "scene": "welcoming home entrance"
+      },
+      "must_satisfy": ["greeting posture is readable", "age relationship is respectful", "no text is needed"],
+      "severe_failures": ["wrong number of people", "no interaction", "culturally inappropriate depiction"],
+      "seeds": [260116, 260216, 260316]
+    },
+    {
+      "case_id": "action_wave_01",
+      "category": "person_action",
+      "teaching_goal": "Learner can connect 挥手 with a person visibly waving.",
+      "prompt": "subject: one child; action: waving one raised hand hello; environment: a bright uncluttered classroom",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "one child",
+        "action": "waving one raised hand hello",
+        "environment": "a bright uncluttered classroom",
+        "aspect_ratio": "4:3"
+      },
+      "expected": {
+        "people": 1,
+        "objects": [],
+        "actions": ["wave with one raised hand"],
+        "relations": [],
+        "scene": "bright uncluttered classroom"
+      },
+      "must_satisfy": ["one child is visible", "raised hand clearly communicates waving"],
+      "severe_failures": ["wrong number of people", "wrong action", "malformed hands dominate"],
+      "seeds": [260104, 260204, 260304]
+    },
+    {
+      "case_id": "count_three_01",
+      "category": "person_count",
+      "teaching_goal": "Learner can identify three people in a classroom.",
+      "prompt": "subject: exactly three students; action: sitting together at one table; environment: a bright language classroom",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "exactly three students",
+        "action": "sitting together at one table",
+        "environment": "a bright language classroom",
+        "aspect_ratio": "4:3"
+      },
+      "expected": {
+        "people": 3,
+        "objects": ["one table"],
+        "actions": ["sit together"],
+        "relations": ["three people around one table"],
+        "scene": "bright language classroom"
+      },
+      "must_satisfy": ["three complete people are discernible", "one shared table is visible"],
+      "severe_failures": ["wrong count", "merged bodies", "missing table"],
+      "seeds": [260109, 260209, 260309]
+    },
+    {
+      "case_id": "class_pair_01",
+      "category": "classroom_activity",
+      "teaching_goal": "Learner can recognize a pair speaking activity.",
+      "prompt": "subject: exactly two language students; action: facing each other and practicing a short conversation; environment: a friendly classroom pair-work table",
+      "request": {
+        "purpose": "classroom_scene",
+        "subject": "exactly two language students",
+        "action": "facing each other and practicing a short conversation",
+        "environment": "a friendly classroom pair-work table",
+        "aspect_ratio": "4:3"
+      },
+      "expected": {
+        "people": 2,
+        "objects": ["pair-work table"],
+        "actions": ["speak to each other"],
+        "relations": ["two students face each other"],
+        "scene": "friendly classroom pair-work table"
+      },
+      "must_satisfy": ["exactly two students are visible", "face-to-face orientation is clear", "no speech text is needed"],
+      "severe_failures": ["wrong count", "no face-to-face interaction", "speech text artifact"],
+      "seeds": [260115, 260215, 260315]
+    }
+  ]
+}
