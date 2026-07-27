@@ -11,17 +11,13 @@ from __future__ import annotations
 import argparse
 import io
 import json
-import os
 import subprocess
-import sys
 import time
 from pathlib import Path
 from typing import Any
 
 import psutil
 import torch
-from PIL import Image
-
 from hcs_api.phase2c2_model_evaluation import (
     EvaluationRunner,
     EvaluationTask,
@@ -78,6 +74,9 @@ class SSDExecutor:
             local_files_only=True,
         )
         self.pipeline.to("mps")
+        # MPS fp16 VAE decode can overflow to NaN/black for SDXL-family
+        # checkpoints; keep the denoiser fp16 but decode in float32.
+        self.pipeline.vae.to(dtype=torch.float32)
         self.pipeline.enable_attention_slicing()
         self.pipeline.set_progress_bar_config(disable=True)
         self.load_seconds = time.monotonic() - load_started
@@ -164,6 +163,7 @@ def main() -> None:
         "model_revision": "60987f37e94cd59c36b1cba832b9f97b57395a10",
         "model_files": _model_identity(args.model_dir),
         "lora_dir": str(args.lora_dir) if args.lora_dir else None,
+        "vae_dtype": "float32",
     }
     runner = EvaluationRunner(spec, args.output_dir, state_path, identity)
     if not args.report_only:

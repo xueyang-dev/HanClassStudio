@@ -14,14 +14,12 @@ import json
 import os
 import shutil
 import struct
-import time
-import uuid
 import zlib
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterable
-
+from typing import Any
 
 SCHEMA = "hanclassstudio.phase2c2_model_evaluation.v1"
 REVIEW_SCHEMA = "hanclassstudio.phase2c2_model_evaluation_review.v1"
@@ -123,7 +121,6 @@ def _request_for(spec: dict[str, Any], candidate_id: str, variant_id: str, case:
     candidate = _candidate(spec, candidate_id)
     variant = _variant(spec, variant_id)
     task_id = f"{candidate_id}:{variant_id}:{case['id']}:{seed}"
-    task_hash = sha256_bytes(task_id.encode("utf-8"))
     asset_id = f"eval-{candidate_id}-{variant_id}-{case['id']}-{seed}"[:78]
     prompt_profile = variant["prompt_profile"]
     request = {
@@ -323,6 +320,8 @@ class EvaluationRunner:
         if not isinstance(png, bytes):
             raise ModelEvaluationError("executor did not return PNG bytes")
         tech = verify_png(png, expected_width=self.spec["dimensions"]["width"], expected_height=self.spec["dimensions"]["height"])
+        if (rendered.get("technical") or {}).get("near_solid_warning"):
+            raise ModelEvaluationError("technical precheck rejected a near-solid generated image")
         task_dir = self.output_dir / "images" / _safe_name(task.candidate_id) / _safe_name(task.variant_id)
         provenance_dir = self.output_dir / "provenance"
         image_name = f"{_safe_name(task.case_id)}-{task.seed}.png"
@@ -435,7 +434,7 @@ class EvaluationRunner:
                         record["failure"] = None
                         self._save()
                         break
-                    except Exception as exc:  # individual failure never aborts the batch
+                    except Exception as exc:  # noqa: BLE001 - isolate each task failure and continue the batch
                         record["failure"] = {"type": type(exc).__name__, "message": str(exc), "at": utc_now()}
                         record["status"] = "failed"
                         self._save()

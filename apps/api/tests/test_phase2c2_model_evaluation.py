@@ -14,7 +14,6 @@ from hcs_api.phase2c2_model_evaluation import (
     write_review_package,
 )
 
-
 ROOT = Path(__file__).parents[3]
 SPEC = ROOT / "benchmarks/phase2c2/model-evaluation.v1.json"
 

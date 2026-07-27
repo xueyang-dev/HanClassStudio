@@ -15,7 +15,6 @@ from typing import Any
 
 from PIL import Image, ImageDraw
 
-
 WIDTH = HEIGHT = 512
 BACKGROUND = (248, 245, 236)
 INK = (48, 58, 74)
