@@ -1,0 +1,136 @@
+{
+  "schema": "hanclassstudio.phase2c2_model_evaluation.v1",
+  "version": "1.0.0",
+  "experiment_id": "phase2c2-lightweight-cartoon-model-evaluation",
+  "purpose": "Evaluate SSD-1B and Sana 0.6B with an original flat-cartoon LoRA without changing production defaults.",
+  "dimensions": {"width": 512, "height": 512},
+  "runtime_contract": {
+    "production_runtime_id": "comfyui",
+    "production_runtime_version": "0.28.0",
+    "production_workflow_id": "hcs.teaching-illustration-sd15-core",
+    "evaluation_backend": "huggingface-diffusers",
+    "evaluation_backend_revision": "diffusers-v0.36.0",
+    "custom_nodes": false,
+    "arbitrary_graph": false
+  },
+  "candidates": [
+    {
+      "id": "ssd-1b",
+      "run_enabled": true,
+      "repository": "segmind/SSD-1B",
+      "revision": "60987f37e94cd59c36b1cba832b9f97b57395a10",
+      "local_model_dir": "runtime/phase2c2-model-evaluation/models/ssd-1b-60987f37",
+      "license": "Apache-2.0",
+      "role": "formal_product_candidate"
+    },
+    {
+      "id": "sana-600m-512",
+      "run_enabled": false,
+      "repository": "Efficient-Large-Model/Sana_600M_512px_diffusers",
+      "revision": "2defc07f5fb66d0c53ace051585e9a2cb83f8c15",
+      "local_model_dir": "runtime/phase2c2-model-evaluation/models/sana-600m-512-2defc07f",
+      "license": "NSCL v2-custom / NVIDIA License",
+      "role": "research_candidate",
+      "blocked_reason": "License limits use to non-commercial research/evaluation with NVIDIA Processors; this host is Apple Silicon MPS. Official ComfyUI path also requires custom nodes, which are outside this experiment."
+    }
+  ],
+  "variants": [
+    {
+      "id": "base",
+      "name": "base model",
+      "prompt_profile": {
+        "id": "evaluation-plain-educational-v1",
+        "positive_prefix": "clear educational illustration, simple natural shapes, balanced composition, plain warm background, no written text",
+        "negative": "text, letters, words, captions, subtitles, watermark, logo, extra limbs, malformed hands, duplicate people, merged bodies, cropped subjects, distorted furniture, blurry, low resolution, oversaturated"
+      },
+      "steps": 8,
+      "guidance_scale": 7.5,
+      "sampler": "euler",
+      "scheduler": "default_pipeline_scheduler",
+      "lora": false
+    },
+    {
+      "id": "flat-cartoon-lora",
+      "name": "base plus original flat-cartoon LoRA",
+      "prompt_profile": {
+        "id": "flat-cartoon-evaluation-v1",
+        "positive_prefix": "flatcartoonstyle, clean flat two-dimensional educational cartoon, clear visual hierarchy, simple natural shapes, balanced composition, soft controlled colors, clear separation between people and objects, plain warm background, no written text",
+        "negative": "text, letters, words, captions, subtitles, watermark, logo, extra limbs, malformed hands, duplicate people, merged bodies, cropped subjects, distorted furniture, blurry, low resolution, oversaturated"
+      },
+      "steps": 8,
+      "guidance_scale": 7.5,
+      "sampler": "euler",
+      "scheduler": "default_pipeline_scheduler",
+      "lora": true,
+      "lora_rank": 4,
+      "lora_alpha": 4
+    }
+  ],
+  "cases": [
+    {
+      "id": "single_object_apple",
+      "category": "single_object",
+      "prompt": "one red apple on a small table, centered and fully visible",
+      "expected": "one apple, one table, no people",
+      "environment": "plain classroom-like warm background",
+      "must_satisfy": ["exactly one apple", "apple fully visible", "no written text"],
+      "severe_failure": ["missing apple", "multiple apples", "text artifact"],
+      "seeds": [260101, 260201]
+    },
+    {
+      "id": "spatial_between_books",
+      "category": "spatial_relation",
+      "prompt": "a green plant is between two blue books on a table, all three objects separated and fully visible",
+      "expected": "one plant between two books",
+      "environment": "simple indoor classroom table",
+      "must_satisfy": ["two books", "plant centered between books", "objects separated"],
+      "severe_failure": ["wrong spatial relation", "missing object", "merged objects"],
+      "seeds": [260112, 260212]
+    },
+    {
+      "id": "two_person_greeting",
+      "category": "daily_communication",
+      "prompt": "exactly two children face each other and greet with raised hands, no text",
+      "expected": "two children greeting",
+      "environment": "plain indoor classroom background",
+      "must_satisfy": ["exactly two people", "facing interaction", "raised greeting hands"],
+      "severe_failure": ["wrong count", "wrong action", "text artifact"],
+      "seeds": [260116, 260216]
+    },
+    {
+      "id": "one_person_waving",
+      "category": "person_action",
+      "prompt": "exactly one child waves with one raised hand while standing, fully visible",
+      "expected": "one child waving",
+      "environment": "plain warm classroom background",
+      "must_satisfy": ["exactly one person", "one raised waving hand", "full body visible"],
+      "severe_failure": ["wrong count", "wrong action", "anatomy defect"],
+      "seeds": [260104, 260204]
+    },
+    {
+      "id": "exactly_three_people",
+      "category": "person_count",
+      "prompt": "exactly three children stand in one row, all three fully visible and separated",
+      "expected": "exactly three children",
+      "environment": "plain warm classroom background",
+      "must_satisfy": ["exactly three people", "all visible", "no merged bodies"],
+      "severe_failure": ["wrong count", "merged people", "cropped subject"],
+      "seeds": [260109, 260209]
+    },
+    {
+      "id": "classroom_activity",
+      "category": "classroom_activity",
+      "prompt": "three children sit around a classroom table and share one open book, no writing on the board",
+      "expected": "three children, table, one open book",
+      "environment": "simple classroom with an empty board",
+      "must_satisfy": ["three children", "shared book", "classroom activity", "no board text"],
+      "severe_failure": ["wrong count", "missing book", "text artifact", "visually confusing"],
+      "seeds": [260115, 260215]
+    }
+  ],
+  "review_contract": {
+    "fields": ["visual_quality", "prompt_adherence", "object_count_accuracy", "action_accuracy", "spatial_relation_accuracy", "teaching_usability", "anatomy_quality", "needs_regeneration", "failure_tags", "reviewer_notes"],
+    "failure_tags": ["wrong_count", "wrong_action", "wrong_scene", "wrong_spatial_relation", "missing_object", "anatomy_defect", "text_artifact", "merged_people", "visually_confusing", "not_teaching_usable"],
+    "automatic_teacher_scores": false
+  }
+}
