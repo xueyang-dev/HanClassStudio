@@ -453,6 +453,13 @@ export async function checkProviderGeneration(packageId: string): Promise<Provid
   );
 }
 
+export async function recheckProviderMachineCompatibility(packageId: string): Promise<ProviderHubItem> {
+  return request<ProviderHubItem>(
+    `/api/providers/hub/packages/${encodeURIComponent(packageId)}/compatibility/check`,
+    { method: "POST" }
+  );
+}
+
 export async function startProviderRuntime(packageId: string): Promise<ProviderHubItem> {
   return request<ProviderHubItem>(`/api/providers/hub/packages/${encodeURIComponent(packageId)}/start`, { method: "POST" });
 }

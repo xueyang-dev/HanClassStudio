@@ -52,7 +52,7 @@ test("Provider Hub does not refresh on entry and renders a checksum failure with
   await expect(hub.locator(".provider-hub-card").filter({ hasText: "本地基础生图" }).first()).toBeVisible();
   await expect.poll(() => refreshPosts).toBe(0);
 
-  const localCard = hub.locator(".provider-hub-card").filter({ hasText: "本地基础生图" }).first();
+  const localCard = hub.locator(".provider-hub-card").filter({ hasText: "本地生图安装演练" }).first();
   await localCard.getByRole("button", { name: "安装", exact: true }).click();
   await expect(localCard.getByText("文件校验失败，未保留安装结果。", { exact: true })).toBeVisible();
   await expect(localCard.getByText("当前可用", { exact: true })).toHaveCount(0);
@@ -104,7 +104,7 @@ test("install start applies authoritative cancel action, cancels, and blocks rap
   await page.goto("/");
   await page.getByRole("button", { name: "教学能力中心", exact: true }).first().click();
   const hub = page.locator("dialog.provider-hub-dialog[open]");
-  const localCard = hub.locator(".provider-hub-card").filter({ hasText: "本地基础生图" }).first();
+  const localCard = hub.locator(".provider-hub-card").filter({ hasText: "本地生图安装演练" }).first();
   const install = localCard.getByRole("button", { name: "安装", exact: true });
   await install.evaluate((button) => { button.click(); button.click(); });
   await expect.poll(() => startPosts).toBe(1);
@@ -159,7 +159,7 @@ test("Provider Hub refresh summary, source details, real fixture install, and na
   const hub = page.locator("dialog.provider-hub-dialog[open]");
   await expect.poll(() => hub.evaluate((element) => ({ scroll: element.scrollWidth, client: element.clientWidth }))).toEqual({ scroll: 390, client: 390 });
 
-  const localCard = hub.locator(".provider-hub-card").filter({ hasText: "本地基础生图" }).first();
+  const localCard = hub.locator(".provider-hub-card").filter({ hasText: "本地生图安装演练" }).first();
   await localCard.getByText("高级信息", { exact: true }).click();
   await expect(localCard).toContainText("Runtime · Fixture Runtime");
   await expect(localCard).toContainText("Model Package");
@@ -186,6 +186,59 @@ test("Provider Hub refresh summary, source details, real fixture install, and na
 });
 
 
+test("local image machine compatibility renders all four contract states", async ({ page }) => {
+  const catalog = await (await page.request.get("http://127.0.0.1:8012/api/providers/hub")).json();
+  const initial = catalog.providers.find((provider) => provider.id === "hcs.comfyui-runtime");
+  const states = [
+    ["compatible", "兼容"],
+    ["compatible_limited", "兼容但受限"],
+    ["incompatible", "不兼容"],
+    ["unknown", "无法判断"],
+  ];
+  const providers = states.map(([status, label]) => ({
+    ...initial,
+    id: `compatibility-${status}`,
+    provider_id: `compatibility-${status}`,
+    name: `机器状态 ${label}`,
+    status: status === "incompatible" ? "incompatible" : "stopped",
+    model_compatible: ["compatible", "compatible_limited"].includes(status),
+    runtime_details: null,
+    model_details: null,
+    generation_details: null,
+    capability_package: null,
+    available_actions: [],
+    machine_compatibility: {
+      ...initial.machine_compatibility,
+      status,
+      model_compatible: ["compatible", "compatible_limited"].includes(status),
+      reasons: status === "compatible" ? [] : [{
+        code: status === "unknown" ? "mps_probe_failed" : status === "incompatible" ? "unsupported_os" : "experimental_support",
+        blocking: ["unknown", "incompatible"].includes(status),
+        message: status,
+        observed: null,
+        required: null,
+      }],
+    },
+  }));
+  await page.route("**/api/providers/hub", async (route) => {
+    if (!route.request().url().endsWith("/api/providers/hub")) return route.continue();
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ...catalog, providers }),
+    });
+  });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "教学能力中心", exact: true }).first().click();
+  const hub = page.locator("dialog.provider-hub-dialog[open]");
+  for (const [, label] of states) {
+    const card = hub.locator(".provider-hub-card").filter({ hasText: `机器状态 ${label}` });
+    await expect(card.getByText(label, { exact: true })).toBeVisible();
+  }
+});
+
+
 test("ComfyUI Runtime and fixed teaching model expose truthful generation readiness", async ({ page }) => {
   const initialCatalog = await (await page.request.get("http://127.0.0.1:8012/api/providers/hub")).json();
   const initial = initialCatalog.providers.find((provider) => provider.id === "hcs.comfyui-runtime");
@@ -193,10 +246,11 @@ test("ComfyUI Runtime and fixed teaching model expose truthful generation readin
   let installed = false;
   let activeTask = null;
   let modelInstalled = false;
+  let compatibilityChecks = 0;
   const actions = () => {
-    if (!installed) return ["install_runtime", "view_runtime_logs", "open_runtime_directory"];
-    if (status === "runtime_ready") return ["stop_runtime", "force_stop_runtime", "check_runtime", ...(modelInstalled ? ["check_generation"] : []), "view_runtime_logs", "open_runtime_directory"];
-    return ["start_runtime", "check_runtime", "repair_runtime", "uninstall_runtime", ...(modelInstalled ? ["repair_model", "uninstall_model"] : ["install_model"]), "view_runtime_logs", "open_runtime_directory"];
+    if (!installed) return ["install_runtime", "view_runtime_logs", "open_runtime_directory", "recheck_compatibility"];
+    if (status === "runtime_ready") return ["stop_runtime", "force_stop_runtime", "check_runtime", ...(modelInstalled ? ["check_generation"] : []), "view_runtime_logs", "open_runtime_directory", "recheck_compatibility"];
+    return ["start_runtime", "check_runtime", "repair_runtime", "uninstall_runtime", ...(modelInstalled ? ["repair_model", "uninstall_model"] : ["install_model"]), "view_runtime_logs", "open_runtime_directory", "recheck_compatibility"];
   };
   const provider = () => ({
     ...initial,
@@ -205,6 +259,7 @@ test("ComfyUI Runtime and fixed teaching model expose truthful generation readin
     configured: installed && modelInstalled,
     ready: status === "runtime_ready" && modelInstalled,
     runtime_ready: status === "runtime_ready",
+    model_compatible: true,
     generation_ready: status === "runtime_ready" && modelInstalled,
     available_actions: actions(),
     model_details: {
@@ -218,10 +273,17 @@ test("ComfyUI Runtime and fixed teaching model expose truthful generation readin
       ...initial.generation_details,
       runtime_installed: installed,
       runtime_ready: status === "runtime_ready",
+      model_compatible: true,
       model_installed: modelInstalled,
       model_ready: modelInstalled,
       workflow_ready: true,
       generation_ready: status === "runtime_ready" && modelInstalled,
+    },
+    machine_compatibility: {
+      ...initial.machine_compatibility,
+      status: "compatible_limited",
+      model_compatible: true,
+      reasons: [{ code: "experimental_support", blocking: false, message: "fixture limited", observed: null, required: null }],
     },
     runtime_details: {
       ...initial.runtime_details,
@@ -273,6 +335,10 @@ test("ComfyUI Runtime and fixed teaching model expose truthful generation readin
   });
   await page.route("**/api/providers/hub/packages/hcs.comfyui-runtime/stop", async (route) => {
     status = "stopped";
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(provider()) });
+  });
+  await page.route("**/api/providers/hub/packages/hcs.comfyui-runtime/compatibility/check", async (route) => {
+    compatibilityChecks += 1;
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(provider()) });
   });
   const modelUninstallIdentity = "d".repeat(64);
@@ -359,7 +425,12 @@ test("ComfyUI Runtime and fixed teaching model expose truthful generation readin
   await page.goto("/");
   await page.getByRole("button", { name: "教学能力中心", exact: true }).first().click();
   const hub = page.locator("dialog.provider-hub-dialog[open]");
-  const card = hub.locator(".provider-hub-card").filter({ hasText: "ComfyUI 本地教学图片" }).first();
+  const card = hub.locator(".provider-hub-card").filter({ hasText: "本地基础生图" }).first();
+  await expect(card).toContainText("机器兼容性");
+  await expect(card).toContainText("兼容但受限");
+  await expect(card).toContainText("Apple Silicon 已真实验证，但当前仍属于受限的实验支持等级。");
+  await card.getByRole("button", { name: "重新检测兼容性", exact: true }).click();
+  await expect.poll(() => compatibilityChecks).toBe(1);
   await expect(card).toContainText("当前可以生成图片");
   await expect(card).toContainText("未就绪");
   await expect(card.getByRole("button", { name: /生成图片/ })).toHaveCount(0);
@@ -373,8 +444,13 @@ test("ComfyUI Runtime and fixed teaching model expose truthful generation readin
   await expect(card).toContainText("当前可以生成图片");
   await card.getByRole("button", { name: "启动", exact: true }).click();
   await expect(card.getByText("当前可用", { exact: true })).toBeVisible();
-  await expect(card.locator('.provider-hub-readiness-grid p[data-ready="true"]')).toHaveCount(4);
+  await expect(card.locator('.provider-hub-readiness-grid p[data-ready="true"]')).toHaveCount(5);
   await expect(card.getByRole("button", { name: /生成图片/ })).toHaveCount(0);
+  await card.getByText("高级信息", { exact: true }).click();
+  await expect(card).not.toContainText("Model Package");
+  await expect(card).not.toContainText("Workflow Pack");
+  await expect(card).not.toContainText("Stable Diffusion");
+  await expect(card).not.toContainText("LoRA");
   await card.getByRole("button", { name: "停止", exact: true }).click();
   await expect(card.getByText("已安装，当前停止", { exact: true })).toBeVisible();
   await expect(card.getByText("当前可以生成图片", { exact: true }).locator("..")).toHaveAttribute("data-ready", "false");
@@ -439,7 +515,7 @@ test("ComfyUI archive security fixture never renders Runtime ready", async ({ pa
 
   await page.goto("/");
   await page.getByRole("button", { name: "教学能力中心", exact: true }).first().click();
-  const card = page.locator("dialog.provider-hub-dialog[open] .provider-hub-card").filter({ hasText: "ComfyUI 本地教学图片" }).first();
+  const card = page.locator("dialog.provider-hub-dialog[open] .provider-hub-card").filter({ hasText: "本地基础生图" }).first();
   await card.getByRole("button", { name: "安装运行环境", exact: true }).click();
   await expect(card.getByText("archive 未通过安全检查，未发布 Runtime。", { exact: true })).toBeVisible();
   await expect(card.getByText("运行环境可用", { exact: true })).toHaveCount(0);

@@ -17,6 +17,7 @@ import {
   mutateProviderModel,
   prepareProviderModelMutation,
   prepareProviderRuntimeMutation,
+  recheckProviderMachineCompatibility,
   repairProviderRuntime,
   saveOnlineProviderConfig,
   setOnlineProviderEnabled,
@@ -290,6 +291,20 @@ export function ProviderHubDialog({ onClose, onOpenSettings }: { onClose: () => 
     }
   }
 
+  async function recheckCompatibility(item: ProviderHubItem): Promise<void> {
+    if (!beginMutation(item.id)) return;
+    setError("");
+    try {
+      await recheckProviderMachineCompatibility(item.id);
+      await reload();
+    } catch (nextError) {
+      setError(errorText(nextError, t, t("provider.hub.compatibilityCheckFailed")));
+      await reload().catch(() => undefined);
+    } finally {
+      endMutation(item.id);
+    }
+  }
+
   async function runtimeLifecycle(item: ProviderHubItem, action: "start" | "stop" | "force-stop"): Promise<void> {
     if (!beginMutation(item.id)) return;
     setError("");
@@ -439,6 +454,8 @@ export function ProviderHubDialog({ onClose, onOpenSettings }: { onClose: () => 
     const logs = runtimeLogs[item.id];
     const runtimeNotice = runtimeNotices[item.id];
     const generation = item.generation_details;
+    const machine = item.machine_compatibility;
+    const isLocalBasicImage = item.id === "hcs.comfyui-runtime";
     const modelInstalled = generation?.model_installed ?? item.model_details?.installed ?? false;
     const workflowReady = generation?.workflow_ready ?? item.model_details?.workflow_ready ?? false;
     return (
@@ -467,10 +484,27 @@ export function ProviderHubDialog({ onClose, onOpenSettings }: { onClose: () => 
             {task.error && <p className="provider-hub-error-detail">{localizedTaskError === taskErrorKey ? task.error.message : localizedTaskError}</p>}
           </section>
         )}
+        {machine && (
+          <section className={`provider-hub-machine-compatibility compatibility-${machine.status}`} aria-label={t("provider.hub.machineCompatibility")}>
+            <div>
+              <strong>{t("provider.hub.machineCompatibility")}</strong>
+              <span>{t(`provider.hub.machineCompatibility.${machine.status}`)}</span>
+            </div>
+            <p>{machine.operating_system} {machine.os_version ?? ""} · {machine.architecture} · {t("provider.hub.machineMemory", { size: machine.total_memory_bytes ? formatBytes(machine.total_memory_bytes) : t("provider.hub.unknownValue") })} · {t("provider.hub.machineDisk", { size: machine.free_disk_bytes ? formatBytes(machine.free_disk_bytes) : t("provider.hub.unknownValue") })}</p>
+            {machine.reasons.length > 0 ? <ul>
+              {machine.reasons.map((reason) => {
+                const key = `provider.hub.compatibilityReason.${reason.code}`;
+                const localized = t(key);
+                return <li key={reason.code}>{localized === key ? reason.message : localized}</li>;
+              })}
+            </ul> : <p>{t("provider.hub.compatibilityRequirementsMet")}</p>}
+          </section>
+        )}
         {item.runtime_details && (
           <section className="provider-hub-runtime-summary" aria-label={t("provider.hub.runtimeSummary")}>
             <div className="provider-hub-readiness-grid">
               <p data-ready={item.runtime_ready}><strong>{t("provider.hub.runtimeUsable")}</strong><span>{item.runtime_ready ? t("provider.hub.readyYes") : t("provider.hub.readyNo")}</span></p>
+              <p data-ready={item.model_compatible}><strong>{t("provider.hub.modelCompatible")}</strong><span>{item.model_compatible ? t("provider.hub.readyYes") : t("provider.hub.readyNo")}</span></p>
               <p data-ready={modelInstalled}><strong>{t("provider.hub.modelInstalled")}</strong><span>{modelInstalled ? t("provider.hub.readyYes") : t("provider.hub.readyNo")}</span></p>
               <p data-ready={workflowReady}><strong>{t("provider.hub.workflowReady")}</strong><span>{workflowReady ? t("provider.hub.readyYes") : t("provider.hub.readyNo")}</span></p>
               <p data-ready={item.generation_ready}><strong>{t("provider.hub.generationReady")}</strong><span>{item.generation_ready ? t("provider.hub.readyYes") : t("provider.hub.readyNo")}</span></p>
@@ -503,6 +537,7 @@ export function ProviderHubDialog({ onClose, onOpenSettings }: { onClose: () => 
           {hasProviderHubAction(item, "repair_model") && <button type="button" className="secondary" disabled={pendingMutationIds.has(item.id)} onClick={() => void mutateModel(item, "repair")}>{t("provider.hub.modelRepair")}</button>}
           {hasProviderHubAction(item, "uninstall_model") && <button type="button" className="danger-button" disabled={pendingMutationIds.has(item.id)} onClick={() => void mutateModel(item, "uninstall")}>{t("provider.hub.modelUninstall")}</button>}
           {hasProviderHubAction(item, "check_generation") && <button type="button" className="secondary" disabled={pendingMutationIds.has(item.id)} onClick={() => void checkGeneration(item)}>{t("provider.hub.generationCheck")}</button>}
+          {hasProviderHubAction(item, "recheck_compatibility") && <button type="button" className="secondary" disabled={pendingMutationIds.has(item.id)} onClick={() => void recheckCompatibility(item)}><RefreshCw size={16} />{t("provider.hub.compatibilityRecheck")}</button>}
           {hasProviderHubAction(item, "cancel_install") && task && !TERMINAL_TASKS.has(task.state) && <button type="button" className="secondary" disabled={!task.cancellable || task.cancel_requested} onClick={() => void cancel(item)}>{t("provider.hub.cancel")}</button>}
           {hasProviderHubAction(item, "configure") && <button type="button" className="primary" onClick={() => item.id === "hcs.online-image-high-quality" ? void openOnlineConfig() : (onClose(), onOpenSettings())}>{t("provider.hub.configure")}</button>}
           {hasProviderHubAction(item, "test_connection") && item.id === "hcs.online-image-high-quality" && <button type="button" className="secondary" disabled={configBusy} onClick={() => void testConnection()}>{t("provider.hub.test")}</button>}
@@ -523,8 +558,8 @@ export function ProviderHubDialog({ onClose, onOpenSettings }: { onClose: () => 
             <div><dt>{t("provider.hub.type")}</dt><dd>{item.provider_type}</dd></div>
             <div><dt>{t("provider.hub.version")}</dt><dd>{item.version ?? "—"} · {item.update_channel}</dd></div>
             {item.publisher && <div><dt>{t("provider.hub.publisher")}</dt><dd>{item.publisher}</dd></div>}
-            {item.runtime_details && <div><dt>{t("provider.hub.runtimeCommit")}</dt><dd>{item.runtime_details.source_commit}</dd></div>}
-            <div><dt>{t("provider.hub.capabilities")}</dt><dd>{item.capabilities.join(", ")}</dd></div>
+            {!isLocalBasicImage && item.runtime_details && <div><dt>{t("provider.hub.runtimeCommit")}</dt><dd>{item.runtime_details.source_commit}</dd></div>}
+            {!isLocalBasicImage && <div><dt>{t("provider.hub.capabilities")}</dt><dd>{item.capabilities.join(", ")}</dd></div>}
             <div><dt>{t("provider.hub.license")}</dt><dd>{licenseUrl ? <a href={licenseUrl} target="_blank" rel="noopener noreferrer">{item.license.name ?? t("provider.hub.licenseUnknownShort")} · {targetHost(licenseUrl)}</a> : item.license.name ?? t("provider.hub.licenseUnknownShort")}</dd></div>
             <div><dt>{t("provider.hub.registrySource")}</dt><dd>{item.registry_source}</dd></div>
             {item.last_health_check_at && <div><dt>{t("provider.hub.lastHealthCheck")}</dt><dd>{new Date(item.last_health_check_at).toLocaleString()}</dd></div>}
@@ -532,7 +567,7 @@ export function ProviderHubDialog({ onClose, onOpenSettings }: { onClose: () => 
             <div><dt>{t("provider.hub.thirdPartyCode")}</dt><dd>{item.third_party_executable_code ? t("common.yes") : t("common.no")}</dd></div>
           </dl>
           {sourceLinks.length > 0 && <div className="provider-hub-source-links">{sourceLinks.map((source) => <a key={`${source.label}:${source.url}`} href={source.url} target="_blank" rel="noopener noreferrer"><ExternalLink size={14} />{source.label} · {targetHost(source.url)}</a>)}</div>}
-          {item.capability_package && (
+          {item.capability_package && !isLocalBasicImage && (
             <div className="provider-hub-domain-tree">
               <strong>{item.capability_package.name}</strong>
               {item.capability_package.runtime && <span>Runtime · {item.capability_package.runtime.name} {item.capability_package.runtime.version}</span>}
@@ -541,8 +576,9 @@ export function ProviderHubDialog({ onClose, onOpenSettings }: { onClose: () => 
               <span>Health Check · {item.capability_package.healthcheck}</span>
             </div>
           )}
+          {isLocalBasicImage && <p className="provider-hub-runtime-notice">{t("provider.hub.localImageFrozenBoundary")}</p>}
           {item.id === "hcs.comfyui-runtime" && <p className="provider-hub-runtime-notice">{t("provider.hub.runtimeAttribution")}</p>}
-          {item.technical_error && <pre>{JSON.stringify(item.technical_error, null, 2)}</pre>}
+          {item.technical_error && (isLocalBasicImage ? <p className="provider-hub-warning"><AlertTriangle size={16} aria-hidden="true" />{t("provider.hub.localImageTechnicalIssue")}</p> : <pre>{JSON.stringify(item.technical_error, null, 2)}</pre>)}
         </details>
       </article>
     );
