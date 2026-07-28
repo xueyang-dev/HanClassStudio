@@ -30,6 +30,14 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from . import storage
 from .ffmpeg_video import FfmpegCapability, probe_ffmpeg
 from .comfyui_archive import ComfyUIArchiveError
+from .comfyui_compatibility import (
+    CompatibilityAction,
+    LocalImageCompatibilityError,
+    LocalImageMachineCompatibility,
+    compatibility_allows_action,
+    machine_compatibility_snapshot,
+    require_machine_compatibility,
+)
 from .comfyui_runtime import (
     ComfyUIRuntimeError,
     RuntimeOperation,
@@ -92,6 +100,7 @@ HubAction = Literal[
     "check_runtime", "repair_runtime", "uninstall_runtime", "view_runtime_logs",
     "open_runtime_directory",
     "install_model", "repair_model", "uninstall_model", "check_generation",
+    "recheck_compatibility",
 ]
 TrustLevel = Literal[
     "official_verified", "community_verified", "discovered_unverified",
@@ -130,6 +139,8 @@ _VIDEO_PACKAGE_ID = "hcs.teaching-video-basic"
 _COMFYUI_PACKAGE_ID = "hcs.comfyui-runtime"
 _VIDEO_PROBE_TTL_SECONDS = 15 * 60
 _ONLINE_HOSTS = {"api.openai.com"}
+MACHINE_COMPATIBILITY_SNAPSHOT = machine_compatibility_snapshot
+COMPATIBILITY_GUARD = require_machine_compatibility
 
 
 class ProviderHubError(RuntimeError):
@@ -137,6 +148,17 @@ class ProviderHubError(RuntimeError):
         super().__init__(message)
         self.code = code
         self.message = message
+
+
+def _require_machine_compatibility(
+    action: Literal[
+        "install_runtime", "repair_runtime", "install_model", "repair_model"
+    ],
+) -> None:
+    try:
+        COMPATIBILITY_GUARD(action)
+    except LocalImageCompatibilityError as exc:
+        raise ProviderHubError(exc.code, exc.message) from exc
 
 
 class VideoCapabilityProbeCache(BaseModel):
@@ -302,10 +324,12 @@ class ProviderHubItem(BaseModel):
     technical_error: dict[str, Any] | None = None
     last_health_check_at: str | None = None
     runtime_ready: bool = False
+    model_compatible: bool = False
     generation_ready: bool = False
     runtime_details: RuntimeSnapshot | None = None
     model_details: ModelPackageSnapshot | None = None
     generation_details: GenerationCapabilitySnapshot | None = None
+    machine_compatibility: LocalImageMachineCompatibility | None = None
 
 
 class ProviderHubCatalog(BaseModel):
@@ -656,8 +680,8 @@ def _local_package_item(hardware: HardwareCapability) -> ProviderHubItem:
     if installed:
         actions.append("check_health")
     return ProviderHubItem(
-        id=_LOCAL_PACKAGE_ID, provider_id="fixture_local_image", name="本地基础生图",
-        description="用于词汇图片、教学插图和课件配图的安全小型能力包演练。",
+        id=_LOCAL_PACKAGE_ID, provider_id="fixture_local_image", name="本地生图安装演练",
+        description="只验证安装状态机的安全沙盒，不会生成真实图片。",
         provider_type="offline", capabilities=["text_to_image", "teaching_illustration", "vocabulary_image"],
         trust_level="official_verified", registry_source="official_registry", status=status,
         installed=installed, configured=installed, ready=ready, compatible=compatible,
@@ -672,7 +696,7 @@ def _local_package_item(hardware: HardwareCapability) -> ProviderHubItem:
             redistribution_allowed=True, clear=True,
         ),
         capability_package=CapabilityPackageSpec(
-            id=_LOCAL_PACKAGE_ID, name="本地基础生图", description="安全 fixture 验证安装、校验、健康检查和失败清理。",
+            id=_LOCAL_PACKAGE_ID, name="本地生图安装演练", description="安全 fixture 验证安装、校验、健康检查和失败清理。",
             runtime=RuntimeSpec(id="fixture-runtime", name="Fixture Runtime", version="1.0.0", execution="local_fixture"),
             model_packages=[ModelPackageSpec(id="fixture-safe-image-model", name="安全测试模型元数据", version="1.0.0", format="json", safe_format=True)],
             workflow_packs=[WorkflowPackSpec(id="teaching-illustration-fixture-v1", name="教学插图测试工作流", version="1.0.0", capabilities=["teaching_illustration", "vocabulary_image"])],
@@ -682,18 +706,32 @@ def _local_package_item(hardware: HardwareCapability) -> ProviderHubItem:
     )
 
 
-def _comfyui_package_item(hardware: HardwareCapability) -> ProviderHubItem:
+def _comfyui_package_item(
+    _hardware: HardwareCapability,
+    *,
+    machine: LocalImageMachineCompatibility | None = None,
+) -> ProviderHubItem:
+    machine = machine or MACHINE_COMPATIBILITY_SNAPSHOT()
     try:
         snapshot = runtime_snapshot()
         model = model_snapshot()
         generation = generation_capability_snapshot()
         latest = latest_install_task(_COMFYUI_PACKAGE_ID, recover_interrupted=True)
         mutating = bool(latest and latest.state in {"queued", "running"})
+        generation_ready = (
+            machine.status in {"compatible", "compatible_limited"}
+            and machine.model_compatible
+            and machine.requirements_identity_verified
+            and generation.model_compatible
+            and generation.generation_ready
+        )
         status: HubStatus
         if mutating:
             status = "installing"
-        elif generation.generation_ready:
+        elif generation_ready:
             status = "ready"
+        elif machine.status == "incompatible":
+            status = "incompatible"
         else:
             status = snapshot.status
         actions: list[HubAction]
@@ -714,14 +752,34 @@ def _comfyui_package_item(hardware: HardwareCapability) -> ProviderHubItem:
                 actions.append("uninstall_model")
             if snapshot.runtime_ready and model.model_ready:
                 actions.append("check_generation")
-        compatible: Compatibility = hardware.status
-        if not snapshot.compatible:
-            compatible = "unsupported"
+            gated_actions: dict[HubAction, CompatibilityAction] = {
+                "install_runtime": "install_runtime",
+                "repair_runtime": "repair_runtime",
+                "start_runtime": "start_runtime",
+                "install_model": "install_model",
+                "repair_model": "repair_model",
+                "check_generation": "generate",
+            }
+            actions = [
+                action
+                for action in actions
+                if action not in gated_actions
+                or compatibility_allows_action(
+                    machine, gated_actions[action]
+                )
+            ]
+            actions.append("recheck_compatibility")
+        compatible: Compatibility = {
+            "compatible": "compatible",
+            "compatible_limited": "compatible_but_slow",
+            "incompatible": "unsupported",
+            "unknown": "unknown",
+        }[machine.status]
         return ProviderHubItem(
             id=_COMFYUI_PACKAGE_ID,
             provider_id="comfyui_runtime",
-            name="ComfyUI 本地教学图片",
-            description="固定 Runtime、Stable Diffusion v1.5 FP16 模型与官方核心节点教学插图工作流。",
+            name="本地基础生图",
+            description="受控安装并在本机运行的基础教学图片能力；所有结果都需要教师复核。",
             provider_type="offline",
             capabilities=[
                 "local_image_runtime",
@@ -734,12 +792,14 @@ def _comfyui_package_item(hardware: HardwareCapability) -> ProviderHubItem:
             status=status,
             installed=snapshot.installed,
             configured=snapshot.installed and model.installed,
-            ready=generation.generation_ready,
+            ready=generation_ready,
             runtime_ready=snapshot.runtime_ready,
-            generation_ready=generation.generation_ready,
+            model_compatible=machine.model_compatible,
+            generation_ready=generation_ready,
             runtime_details=snapshot,
             model_details=model,
             generation_details=generation,
+            machine_compatibility=machine,
             compatible=compatible,
             available_actions=actions,
             recommended=True,
@@ -754,11 +814,6 @@ def _comfyui_package_item(hardware: HardwareCapability) -> ProviderHubItem:
             source_links=SourceLinks(
                 official_website_url="https://www.comfy.org/",
                 project_url="https://github.com/Comfy-Org/ComfyUI",
-                model_url=(
-                    "https://huggingface.co/Comfy-Org/stable-diffusion-v1-5-archive/"
-                    "blob/4fddeb7f9096623f1b77f4708feb96126a08a0cf/"
-                    "v1-5-pruned-emaonly-fp16.safetensors"
-                ),
                 license_url="https://github.com/Comfy-Org/ComfyUI/blob/700821e1364eaab0e8f21c538a2131719fec57bf/LICENSE",
             ),
             license=LicenseInfo(
@@ -772,8 +827,8 @@ def _comfyui_package_item(hardware: HardwareCapability) -> ProviderHubItem:
             ),
             capability_package=CapabilityPackageSpec(
                 id=_COMFYUI_PACKAGE_ID,
-                name="ComfyUI 本地教学图片",
-                description="一个固定 Runtime、一个固定模型包和一个固定官方核心节点工作流。",
+                name="本地基础生图",
+                description="一个冻结的受控本地教学图片能力。",
                 runtime=RuntimeSpec(
                     id="comfyui",
                     name="ComfyUI",
@@ -814,7 +869,11 @@ def _comfyui_package_item(hardware: HardwareCapability) -> ProviderHubItem:
             last_health_check_at=(
                 generation.checked_at
                 if generation.generation_ready
-                else (snapshot.last_health.checked_at if snapshot.last_health else model.checked_at)
+                else (
+                    snapshot.last_health.checked_at
+                    if snapshot.last_health
+                    else model.checked_at or machine.checked_at
+                )
             ),
         )
     except (
@@ -825,8 +884,8 @@ def _comfyui_package_item(hardware: HardwareCapability) -> ProviderHubItem:
         return ProviderHubItem(
             id=_COMFYUI_PACKAGE_ID,
             provider_id="comfyui_runtime",
-            name="ComfyUI 本地教学图片",
-            description="固定 Runtime、模型或工作流合同当前无法验证。",
+            name="本地基础生图",
+            description="固定本地教学图片合同当前无法验证。",
             provider_type="offline",
             capabilities=["local_image_runtime"],
             trust_level="official_verified",
@@ -836,9 +895,11 @@ def _comfyui_package_item(hardware: HardwareCapability) -> ProviderHubItem:
             configured=False,
             ready=False,
             runtime_ready=False,
+            model_compatible=machine.model_compatible,
             generation_ready=False,
+            machine_compatibility=machine,
             compatible="unknown",
-            available_actions=["view_runtime_logs"],
+            available_actions=["view_runtime_logs", "recheck_compatibility"],
             recommended=True,
             requires_download=True,
             runs_locally=True,
@@ -1461,6 +1522,10 @@ def start_comfyui_mutation(
             raise ProviderHubError("task_conflict", "ComfyUI Runtime is already installed; use repair")
         if operation in {"repair", "uninstall"} and not snapshot.installed:
             raise ProviderHubError("runtime_not_installed", "ComfyUI Runtime is not installed")
+        if operation != "uninstall":
+            _require_machine_compatibility(
+                "repair_runtime" if operation == "repair" else "install_runtime"
+            )
         confirmation: RuntimeOperationSummary | None = None
         if operation in {"repair", "uninstall"}:
             if not confirmation_token or not expected_runtime_identity:
@@ -1615,6 +1680,10 @@ def start_comfyui_model_mutation(
                 raise ProviderHubError("task_conflict", "The fixed model is already installed; use repair")
         elif not model.installed:
             raise ProviderHubError("model_not_installed", "The fixed teaching image model is not installed")
+        if operation != "uninstall":
+            _require_machine_compatibility(
+                "repair_model" if operation == "repair" else "install_model"
+            )
         confirmation: ModelOperationSummary | None = None
         if operation in {"repair", "uninstall"}:
             if not confirmation_token or not expected_model_identity:
@@ -1733,6 +1802,13 @@ def check_comfyui_generation_package(package_id: str) -> ProviderHubItem:
         }
         raise ProviderHubError(error["code"], error["message"])
     return _comfyui_package_item(detect_hardware())
+
+
+def recheck_comfyui_machine_compatibility(package_id: str) -> ProviderHubItem:
+    if package_id != _COMFYUI_PACKAGE_ID:
+        raise ProviderHubError("runtime_not_found", "Runtime package was not found")
+    machine = MACHINE_COMPATIBILITY_SNAPSHOT(force_refresh=True)
+    return _comfyui_package_item(detect_hardware(), machine=machine)
 
 
 def start_comfyui_runtime_package(package_id: str) -> ProviderHubItem:

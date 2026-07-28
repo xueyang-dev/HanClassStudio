@@ -41,6 +41,10 @@ from .comfyui_archive import (
     secure_dirfd_extraction_supported,
     sha256_file,
 )
+from .comfyui_compatibility import (
+    LocalImageCompatibilityError,
+    require_machine_compatibility,
+)
 
 
 RuntimeStatus = Literal[
@@ -90,6 +94,7 @@ PUBLIC_ERROR_CODES = frozenset({
     "runtime_identity_mismatch", "runtime_crashed", "runtime_stop_failed",
     "runtime_health_failed", "runtime_modified", "repair_failed", "uninstall_failed",
     "confirmation_invalid", "confirmation_expired", "confirmation_stale",
+    "machine_compatibility_unknown", "machine_incompatible",
     "task_conflict", "cancelled", "internal_error",
 })
 
@@ -436,6 +441,7 @@ class RuntimeSnapshot(_StrictModel):
 
 ProgressCallback = Callable[[str, int, str, int | None, int | None], None]
 CancellationCheck = Callable[[], None]
+COMPATIBILITY_GUARD = require_machine_compatibility
 
 
 def _iso() -> str:
@@ -458,6 +464,15 @@ def _runtime_manifest() -> ComfyUIRuntimeManifest:
         return load_runtime_manifest()
     except ComfyUIArchiveError as exc:
         raise ComfyUIRuntimeError("runtime_manifest_invalid", "ComfyUI Runtime manifest or dependency lock is invalid") from exc
+
+
+def _require_machine_compatibility(
+    action: Literal["install_runtime", "repair_runtime", "start_runtime"],
+) -> None:
+    try:
+        COMPATIBILITY_GUARD(action)
+    except LocalImageCompatibilityError as exc:
+        raise ComfyUIRuntimeError(exc.code, exc.message) from exc
 
 
 def _public_archive_error_code(code: str) -> str:
@@ -2296,6 +2311,10 @@ def run_runtime_install(
                     "confirmation_invalid", "Repair requires a valid backend confirmation"
                 )
             assert_runtime_operation_identity(confirmation)
+        _require_machine_compatibility(
+            "repair_runtime" if operation == "repair" else "install_runtime"
+        )
+        if operation == "repair":
             try:
                 stop_runtime(force=False)
             except ComfyUIRuntimeError as exc:
@@ -2428,6 +2447,7 @@ def run_runtime_install(
             RUNTIME_VALIDATOR(payload, manifest)
             _update_journal(journal, "runtime_validated")
             cancel()
+            _require_machine_compatibility("start_runtime")
             _update_journal(journal, "publish_prepared")
             progress("publishing_runtime", 92, "正在发布受控运行环境", None, None)
             backup_identity = _optional_managed_directory_identity(
@@ -3302,6 +3322,17 @@ def _health_probe(process: ComfyUIRuntimeProcess, manifest: ComfyUIRuntimeManife
         )[2:]
         if not isinstance(api_argv, list) or [str(value) for value in api_argv] != expected_without_python:
             raise ComfyUIRuntimeError("runtime_identity_mismatch", "ComfyUI API arguments do not match the managed process")
+        devices = system_stats.get("devices")
+        if (
+            not isinstance(devices, list)
+            or not devices
+            or not isinstance(devices[0], dict)
+            or devices[0].get("type") != "mps"
+        ):
+            raise ComfyUIRuntimeError(
+                "runtime_identity_mismatch",
+                "The fixed Runtime did not report MPS as its primary inference device",
+            )
         object_info = _read_http_json(
             process.ownership.port,
             "/object_info",
@@ -3457,6 +3488,7 @@ def check_runtime_health() -> RuntimeHealthSnapshot:
 def start_runtime() -> RuntimeHealthSnapshot:
     manifest = _runtime_manifest()
     with _PROCESS_LOCK:
+        _require_machine_compatibility("start_runtime")
         state = _read_state()
         if not state.installed:
             raise ComfyUIRuntimeError("runtime_not_installed", "Install ComfyUI Runtime before starting it")
@@ -3501,6 +3533,7 @@ def start_runtime() -> RuntimeHealthSnapshot:
             supervisor_script_sha256 = sha256_file(supervisor_script)
         except OSError as exc:
             raise ComfyUIRuntimeError("runtime_validation_failed", "Managed process supervisor cannot be verified") from exc
+        _require_machine_compatibility("start_runtime")
         request_path = _supervisor_request_path(nonce)
         _atomic_json(request_path, {
             "argv": runtime_argv,

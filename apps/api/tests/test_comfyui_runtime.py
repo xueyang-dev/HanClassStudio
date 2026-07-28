@@ -20,6 +20,7 @@ from hcs_api.comfyui_archive import (
     ComfyUIRuntimeManifest,
     load_runtime_manifest,
 )
+from hcs_api.comfyui_compatibility import LocalImageCompatibilityError
 
 
 def _sha(data: bytes) -> str:
@@ -36,6 +37,7 @@ def _isolate(tmp_path: Path, monkeypatch) -> None:
     runtime._WORKER_HANDLES.clear()
     runtime._LOG_THREADS.clear()
     runtime._DESTRUCTIVE_CONFIRMATIONS.clear()
+    monkeypatch.setattr(runtime, "COMPATIBILITY_GUARD", lambda _action: None)
 
 
 def _write_archive(path: Path, manifest: ComfyUIRuntimeManifest) -> dict[str, bytes]:
@@ -131,6 +133,69 @@ def _confirmed_operation(operation: str) -> runtime.RuntimeOperationSummary:
         prepared.confirmation_token,
         prepared.summary.installation_identity,
     )
+
+
+def test_runtime_install_fails_closed_before_mutation_when_compatibility_is_unknown(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _isolate(tmp_path, monkeypatch)
+    _install_fakes(tmp_path, monkeypatch)
+
+    def blocked(_action):
+        raise LocalImageCompatibilityError(
+            "machine_compatibility_unknown", "fixture unknown"
+        )
+
+    monkeypatch.setattr(runtime, "COMPATIBILITY_GUARD", blocked)
+    with pytest.raises(runtime.ComfyUIRuntimeError) as error:
+        runtime.run_runtime_install("blocked-install")
+    assert error.value.code == "machine_compatibility_unknown"
+    assert runtime._journals() == {}
+
+
+def test_runtime_start_fails_closed_before_process_work_when_compatibility_is_unknown(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _isolate(tmp_path, monkeypatch)
+    actions = []
+
+    def blocked(action):
+        actions.append(action)
+        raise LocalImageCompatibilityError(
+            "machine_compatibility_unknown", "fixture unknown"
+        )
+
+    monkeypatch.setattr(runtime, "COMPATIBILITY_GUARD", blocked)
+    with pytest.raises(runtime.ComfyUIRuntimeError) as error:
+        runtime.start_runtime()
+    assert error.value.code == "machine_compatibility_unknown"
+    assert actions == ["start_runtime"]
+    assert runtime._read_process() is None
+
+
+def test_runtime_install_rechecks_compatibility_before_publish(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _isolate(tmp_path, monkeypatch)
+    manifest, _archive = _install_fakes(tmp_path, monkeypatch)
+    actions: list[str] = []
+
+    def compatibility_guard(action: str) -> None:
+        actions.append(action)
+        if action == "start_runtime":
+            raise LocalImageCompatibilityError(
+                "machine_incompatible", "fixture changed before publish"
+            )
+
+    monkeypatch.setattr(runtime, "COMPATIBILITY_GUARD", compatibility_guard)
+
+    with pytest.raises(runtime.ComfyUIRuntimeError) as error:
+        runtime.run_runtime_install("blocked-before-publish")
+
+    assert error.value.code == "machine_incompatible"
+    assert actions == ["install_runtime", "start_runtime"]
+    assert not runtime._version_root(manifest).exists()
+    assert runtime._read_state().installed is False
 
 
 def test_install_uses_durable_journal_atomic_publish_and_runtime_only_boundary(tmp_path: Path, monkeypatch) -> None:
@@ -799,7 +864,10 @@ if args.listen != '127.0.0.1':
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == '/system_stats':
-            body = {'system': {'comfyui_version': '0.28.0', 'argv': sys.argv}}
+            body = {
+                'system': {'comfyui_version': '0.28.0', 'argv': sys.argv},
+                'devices': [{'name': 'mps fixture', 'type': 'mps', 'index': 0}],
+            }
         elif self.path == '/object_info':
             body = {'KSampler': {}, 'CheckpointLoaderSimple': {}, 'SaveImage': {}}
         else:
@@ -878,6 +946,30 @@ def _prepare_fake_runtime(tmp_path: Path, monkeypatch) -> ComfyUIRuntimeManifest
     return manifest
 
 
+def test_runtime_start_rechecks_compatibility_immediately_before_spawn(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _prepare_fake_runtime(tmp_path, monkeypatch)
+    actions: list[str] = []
+
+    def compatibility_guard(action: str) -> None:
+        actions.append(action)
+        if len(actions) == 2:
+            raise LocalImageCompatibilityError(
+                "machine_compatibility_unknown", "fixture changed before spawn"
+            )
+
+    monkeypatch.setattr(runtime, "COMPATIBILITY_GUARD", compatibility_guard)
+
+    with pytest.raises(runtime.ComfyUIRuntimeError) as error:
+        runtime.start_runtime()
+
+    assert error.value.code == "machine_compatibility_unknown"
+    assert actions == ["start_runtime", "start_runtime"]
+    assert runtime._read_process() is None
+    assert runtime._PROCESS_HANDLES == {}
+
+
 @pytest.mark.skipif(os.name != "posix", reason="process-group fixture currently targets POSIX CI")
 def test_supervisor_starts_health_checks_loopback_identity_and_stops(tmp_path: Path, monkeypatch) -> None:
     manifest = _prepare_fake_runtime(tmp_path, monkeypatch)
@@ -910,6 +1002,41 @@ def test_supervisor_starts_health_checks_loopback_identity_and_stops(tmp_path: P
     assert runtime._read_process() is None
     assert runtime._read_state().status == "stopped"
     assert runtime_data.read_text(encoding="utf-8") == "preserved"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process-group fixture currently targets POSIX CI")
+def test_live_runtime_health_rejects_cpu_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_fake_runtime(tmp_path, monkeypatch)
+    runtime.start_runtime()
+    read_http_json = runtime._read_http_json
+
+    def report_cpu(port, path, **kwargs):
+        payload = read_http_json(port, path, **kwargs)
+        if path == "/system_stats":
+            payload["devices"] = [
+                {"name": "cpu fixture", "type": "cpu", "index": None}
+            ]
+        return payload
+
+    monkeypatch.setattr(runtime, "_read_http_json", report_cpu)
+    try:
+        health = runtime.check_runtime_health()
+
+        assert health.healthy is False
+        assert health.status == "repair_required"
+        assert health.identity_verified is False
+        assert health.error == {
+            "code": "runtime_identity_mismatch",
+            "message": (
+                "The fixed Runtime did not report MPS as its primary "
+                "inference device"
+            ),
+        }
+        assert runtime.runtime_snapshot(recover=False).runtime_ready is False
+    finally:
+        runtime.stop_runtime(force=True)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="process-group fixture currently targets POSIX CI")

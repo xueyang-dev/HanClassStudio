@@ -1,0 +1,48 @@
+{
+  "schema": "hanclassstudio.local_image_compatibility_contract.v1",
+  "contract_id": "hcs.local-basic-image-generation.compatibility",
+  "version": "1.0.0",
+  "capability_name": "Local basic image generation",
+  "requirements": {
+    "runtime_package_id": "hcs.comfyui-runtime",
+    "runtime_version": "0.28.0",
+    "runtime_source_commit": "700821e1364eaab0e8f21c538a2131719fec57bf",
+    "runtime_manifest_path": "providers/comfyui/runtime-manifest.v1.json",
+    "runtime_manifest_sha256": "e6550ecd7a4b43aa85c7312cb69cc006651ea832e184867e1494699760ac186a",
+    "model_package_id": "hcs.sd15-teaching-illustration-fp16",
+    "model_version": "1.5-fp16-emaonly",
+    "model_manifest_path": "providers/comfyui/model-package-sd15-fp16.v1.json",
+    "model_manifest_sha256": "b86be7b3fc04afc839913e1d7a20aba19d4a0de401beeb08e970c829ef40c658",
+    "workflow_pack_id": "hcs.teaching-illustration-sd15-core",
+    "workflow_version": "1.0.0",
+    "workflow_pack_path": "providers/comfyui/workflows/teaching-illustration-sd15-core.v1.json",
+    "workflow_pack_sha256": "e25c17976054ad0122c943a22631640afd50fa52af960e839ce29cd168c1751e"
+  },
+  "platforms": [
+    {
+      "operating_system": "macos",
+      "architecture": "arm64",
+      "minimum_os_version": "14.0",
+      "inference_backend": "mps",
+      "minimum_memory_bytes": 17179869184,
+      "support": "experimental",
+      "real_validation": {
+        "validated": true,
+        "validated_at": "2026-07-27",
+        "hardware": "Apple M4, 16 GB unified memory",
+        "evidence": "docs/comfyui-teaching-image-phase-2c.md"
+      }
+    }
+  ],
+  "disk": {
+    "runtime_download_bytes": 673583054,
+    "model_download_bytes": 2132711147,
+    "temporary_download_peak_bytes": 2132711147,
+    "full_install_minimum_free_bytes": 10737418240,
+    "runtime_install_minimum_free_bytes": 8589934592,
+    "model_install_minimum_free_bytes": 5368709120,
+    "generation_minimum_free_bytes": 1073741824
+  },
+  "cache_ttl_seconds": 300,
+  "cpu_fallback_allowed": false
+}

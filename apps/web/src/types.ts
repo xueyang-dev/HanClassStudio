@@ -193,7 +193,7 @@ export interface ProviderInstallLog {
 }
 
 export type ProviderHubStatus = "discovered" | "available" | "not_installed" | "installing" | "installed" | "not_configured" | "configured" | "checking" | "ready" | "degraded" | "incompatible" | "update_available" | "failed" | "disabled" | "unavailable" | "starting" | "runtime_ready" | "stopping" | "stopped" | "crashed" | "repair_required" | "unsupported_modified";
-export type ProviderHubAction = "view_details" | "open_project" | "open_api_application" | "configure" | "delete_configuration" | "test_connection" | "install" | "cancel_install" | "repair" | "check_health" | "disable" | "enable" | "view_logs" | "install_runtime" | "start_runtime" | "stop_runtime" | "force_stop_runtime" | "check_runtime" | "repair_runtime" | "uninstall_runtime" | "view_runtime_logs" | "open_runtime_directory" | "install_model" | "repair_model" | "uninstall_model" | "check_generation";
+export type ProviderHubAction = "view_details" | "open_project" | "open_api_application" | "configure" | "delete_configuration" | "test_connection" | "install" | "cancel_install" | "repair" | "check_health" | "disable" | "enable" | "view_logs" | "install_runtime" | "start_runtime" | "stop_runtime" | "force_stop_runtime" | "check_runtime" | "repair_runtime" | "uninstall_runtime" | "view_runtime_logs" | "open_runtime_directory" | "install_model" | "repair_model" | "uninstall_model" | "check_generation" | "recheck_compatibility";
 export type ProviderTrustLevel = "official_verified" | "community_verified" | "discovered_unverified" | "user_added" | "deprecated" | "blocked";
 export type ProviderCompatibility = "compatible" | "compatible_but_slow" | "unsupported" | "unknown";
 
@@ -236,6 +236,55 @@ export interface ProviderHardwareCapability {
   checked_at: string;
 }
 
+export type LocalImageCompatibilityStatus = "compatible" | "compatible_limited" | "incompatible" | "unknown";
+export type LocalImageCompatibilityReasonCode =
+  | "unsupported_os"
+  | "unsupported_architecture"
+  | "os_version_too_old"
+  | "os_version_unknown"
+  | "mps_unavailable"
+  | "mps_probe_failed"
+  | "memory_below_minimum"
+  | "memory_unknown"
+  | "disk_below_runtime_minimum"
+  | "disk_below_install_minimum"
+  | "disk_unknown"
+  | "platform_not_real_validated"
+  | "experimental_support"
+  | "requirements_contract_unavailable"
+  | "requirements_contract_identity_mismatch"
+  | "requirements_identity_mismatch";
+
+export interface LocalImageMachineCompatibility {
+  schema: "hanclassstudio.local_image_machine_compatibility.v1";
+  contract_id: string;
+  contract_version?: string | null;
+  contract_sha256: string;
+  status: LocalImageCompatibilityStatus;
+  model_compatible: boolean;
+  operating_system: string;
+  os_version?: string | null;
+  architecture: string;
+  inference_backend?: string | null;
+  inference_backend_available?: boolean | null;
+  total_memory_bytes?: number | null;
+  free_disk_bytes?: number | null;
+  platform_support: "experimental" | "unavailable" | "unknown";
+  platform_real_validated?: boolean | null;
+  requirements_identity_verified: boolean;
+  requirements?: Record<string, string> | null;
+  disk_requirements?: Record<string, number> | null;
+  reasons: Array<{
+    code: LocalImageCompatibilityReasonCode;
+    blocking: boolean;
+    message: string;
+    observed?: string | null;
+    required?: string | null;
+  }>;
+  checked_at: string;
+  expires_at: string;
+}
+
 export interface ProviderHubItem {
   id: string;
   provider_id: string;
@@ -268,10 +317,12 @@ export interface ProviderHubItem {
   technical_error?: { code?: string; message?: string; [key: string]: unknown } | null;
   last_health_check_at?: string | null;
   runtime_ready: boolean;
+  model_compatible: boolean;
   generation_ready: boolean;
   runtime_details?: ProviderRuntimeSnapshot | null;
   model_details?: ProviderModelSnapshot | null;
   generation_details?: ProviderGenerationSnapshot | null;
+  machine_compatibility?: LocalImageMachineCompatibility | null;
 }
 
 export interface ProviderModelSnapshot {
@@ -294,13 +345,15 @@ export interface ProviderModelSnapshot {
 }
 
 export interface ProviderGenerationSnapshot {
-  schema: "hanclassstudio.local_image_generation_capability.v1";
+  schema: "hanclassstudio.local_image_generation_capability.v2";
   runtime_installed: boolean;
   runtime_ready: boolean;
+  model_compatible: boolean;
   model_installed: boolean;
   model_ready: boolean;
   workflow_ready: boolean;
   generation_ready: boolean;
+  compatibility_contract_sha256: string;
   checked_at: string;
   technical_error?: { code: string; message: string } | null;
 }

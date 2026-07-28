@@ -27,6 +27,22 @@ from hcs_api.main import app
 from pydantic import ValidationError
 
 
+@pytest.fixture(autouse=True)
+def _compatible_machine(monkeypatch) -> None:
+    snapshot = SimpleNamespace(
+        status="compatible_limited",
+        model_compatible=True,
+        contract_sha256="493723bacabef0edf3b1fef69862c8fb1a9635cbf1729bbfe96cfe4e2a4662b8",
+        reasons=[],
+    )
+    monkeypatch.setattr(
+        images,
+        "MACHINE_COMPATIBILITY_SNAPSHOT",
+        lambda **_kwargs: snapshot,
+    )
+    monkeypatch.setattr(images, "COMPATIBILITY_GUARD", lambda _action: snapshot)
+
+
 def _chunk(name: bytes, payload: bytes) -> bytes:
     return (
         struct.pack(">I", len(payload))
@@ -405,6 +421,93 @@ def test_runtime_process_change_rejects_valid_png_before_publication(
     assert not (project / "assets/images").exists()
 
 
+def test_machine_change_rejects_valid_png_before_publication(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    workflow = load_workflow_pack()
+    record = _record()
+    allowed = {"value": True}
+    _ready_runtime(monkeypatch)
+    monkeypatch.setattr(
+        images, "_require_generation_context", lambda: (8188, record, workflow)
+    )
+
+    def compatibility_guard(_action):
+        if not allowed["value"]:
+            raise images.LocalImageCompatibilityError(
+                "machine_incompatible", "fixture compatibility changed"
+            )
+
+    def finish_after_machine_change(_plan, _port, _maximum):
+        allowed["value"] = False
+        return _png(), "current-job"
+
+    monkeypatch.setattr(images, "COMPATIBILITY_GUARD", compatibility_guard)
+    monkeypatch.setattr(
+        images, "IMAGE_EXECUTOR", finish_after_machine_change
+    )
+    with pytest.raises(images.TeachingImageError) as error:
+        images.generate_teaching_image(project, _request())
+    assert error.value.code == "machine_incompatible"
+    assert not (project / "assets/data/asset_manifest.json").exists()
+    assert not (project / "assets/images").exists()
+
+
+def test_machine_change_at_final_manifest_boundary_rolls_back_files(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    workflow = load_workflow_pack()
+    record = _record()
+    allowed = {"value": True}
+    callbacks = 0
+    _ready_runtime(monkeypatch)
+    monkeypatch.setattr(
+        images, "_require_generation_context", lambda: (8188, record, workflow)
+    )
+    monkeypatch.setattr(
+        images, "validate_model_installation", lambda **_kwargs: record
+    )
+    monkeypatch.setattr(
+        images,
+        "IMAGE_EXECUTOR",
+        lambda _plan, _port, _maximum: (
+            _png(),
+            "123e4567-e89b-12d3-a456-426614174000",
+        ),
+    )
+
+    def compatibility_guard(_action):
+        if not allowed["value"]:
+            raise images.LocalImageCompatibilityError(
+                "machine_incompatible", "fixture changed before manifest publish"
+            )
+
+    def before_publication() -> None:
+        nonlocal callbacks
+        callbacks += 1
+        if callbacks == 3:
+            allowed["value"] = False
+
+    monkeypatch.setattr(images, "COMPATIBILITY_GUARD", compatibility_guard)
+
+    with pytest.raises(images.TeachingImageError) as error:
+        images.generate_teaching_image(
+            project,
+            _request(),
+            before_publication=before_publication,
+        )
+
+    assert error.value.code == "machine_incompatible"
+    assert callbacks == 3
+    assert not (project / "assets/data/asset_manifest.json").exists()
+    assert list(project.rglob("*.png")) == []
+    assert list(project.rglob("*.provenance.json")) == []
+
+
 def test_invalid_png_and_manifest_failure_leave_no_partial_artifact_then_retry(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -621,9 +724,51 @@ def test_generation_readiness_requires_all_three_layers(monkeypatch) -> None:
     )
     snapshot = images.generation_capability_snapshot()
     assert snapshot.runtime_ready is True
+    assert snapshot.model_compatible is True
     assert snapshot.model_ready is False
     assert snapshot.workflow_ready is True
     assert snapshot.generation_ready is False
+
+
+def test_generation_readiness_fails_closed_when_machine_is_unknown(
+    monkeypatch,
+) -> None:
+    unknown = SimpleNamespace(
+        status="unknown",
+        model_compatible=False,
+        contract_sha256="493723bacabef0edf3b1fef69862c8fb1a9635cbf1729bbfe96cfe4e2a4662b8",
+        reasons=[
+            SimpleNamespace(
+                blocking=True,
+                message="The MPS backend could not be verified",
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        images,
+        "MACHINE_COMPATIBILITY_SNAPSHOT",
+        lambda **_kwargs: unknown,
+    )
+    monkeypatch.setattr(
+        images,
+        "runtime_snapshot",
+        lambda: SimpleNamespace(installed=True, runtime_ready=True),
+    )
+    monkeypatch.setattr(
+        images,
+        "model_snapshot",
+        lambda **_kwargs: SimpleNamespace(
+            installed=True,
+            model_ready=True,
+            workflow_ready=True,
+            technical_error=None,
+        ),
+    )
+    snapshot = images.generation_capability_snapshot(deep=True)
+    assert snapshot.model_compatible is False
+    assert snapshot.generation_ready is False
+    assert snapshot.technical_error is not None
+    assert snapshot.technical_error["code"] == "machine_compatibility_unknown"
 
 
 def test_generation_ready_is_fail_closed_until_live_joint_check(monkeypatch) -> None:

@@ -83,6 +83,14 @@
 .button-link { display: inline-flex; align-items: center; gap: 6px; justify-content: center; text-decoration: none; }
 .provider-hub-warning { display: flex; align-items: flex-start; gap: 7px; padding: 9px 11px; border-radius: 10px; background: color-mix(in srgb, #f59e0b 12%, var(--surface, #fff)); color: #a16207; }
 .provider-hub-warning svg { flex: 0 0 auto; margin-top: 2px; }
+.provider-hub-machine-compatibility { display: grid; gap: 7px; margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface, #fff); }
+.provider-hub-machine-compatibility > div { display: flex; justify-content: space-between; gap: 12px; }
+.provider-hub-machine-compatibility > div span { font-weight: 750; }
+.provider-hub-machine-compatibility p, .provider-hub-machine-compatibility ul { margin: 0; color: var(--muted); font-size: .82rem; line-height: 1.45; }
+.provider-hub-machine-compatibility ul { padding-inline-start: 18px; }
+.provider-hub-machine-compatibility.compatibility-compatible, .provider-hub-machine-compatibility.compatibility-compatible_limited { border-color: color-mix(in srgb, #16a34a 35%, var(--line)); }
+.provider-hub-machine-compatibility.compatibility-incompatible { border-color: color-mix(in srgb, #dc2626 45%, var(--line)); }
+.provider-hub-machine-compatibility.compatibility-unknown { border-color: color-mix(in srgb, #f59e0b 45%, var(--line)); }
 .provider-hub-task { display: grid; gap: 7px; margin: 12px 0; padding: 11px; border-radius: 11px; background: var(--surface-soft); }
 .provider-hub-task > div { display: flex; justify-content: space-between; gap: 12px; }
 .provider-hub-task progress { width: 100%; accent-color: var(--primary); }

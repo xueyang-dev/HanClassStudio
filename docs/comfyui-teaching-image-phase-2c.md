@@ -15,6 +15,12 @@ Runtime ready
 → Asset Manifest
 ```
 
+The production slice is closed by the versioned
+[Local Basic Image Capability Freeze and Compatibility Contract v1](local-basic-image-capability-freeze-v1.md).
+That contract adds backend-authoritative machine compatibility without changing
+this fixed model, workflow, prompt profile, sampling, artifact, provenance, or
+teacher-review boundary.
+
 It is not a model marketplace or a generic ComfyUI API. Callers cannot provide
 a model URL, checkpoint name, workflow JSON, node, sampler, negative prompt,
 output path, batch size, or arbitrary graph.
@@ -129,8 +135,9 @@ generation_ready =
 ```
 
 An explicit generation health check additionally verifies the live managed
-process, pristine custom-node baseline, all seven required node classes, and
-that the fixed checkpoint appears exactly once in
+process, MPS as the primary Runtime inference device, pristine custom-node
+baseline, all seven required node classes, and that the fixed checkpoint
+appears exactly once in
 `CheckpointLoaderSimple`'s inventory.
 The process-local result is cached only for the same Runtime port/identity,
 model identity/timestamp, and workflow digest. A new backend process, Runtime
@@ -138,12 +145,13 @@ restart/repair, model mutation, or identity change returns to false until a live
 joint check succeeds. Failures are cached for that same identity so a Hub
 refresh cannot turn a failed check into a false success.
 
-Provider Hub shows four independent teacher-facing facts:
+Provider Hub shows five independent teacher-facing facts:
 
 1. local Runtime usable;
-2. teaching image model installed;
-3. teaching illustration workflow ready;
-4. image generation currently available.
+2. fixed image capability compatible with this machine;
+3. teaching image model installed;
+4. teaching illustration workflow ready;
+5. image generation currently available.
 
 Installing Runtime alone therefore never renders “currently available for
 generation.”
@@ -177,8 +185,12 @@ one IDAT, terminal IEND, maximum 16 MiB, no trailing bytes, and no
 `tEXt`/`zTXt`/`iTXt` metadata. It records exact bytes and SHA-256.
 After byte validation and before any project file is written, it revalidates
 the Runtime installation, process and port, model file installation, and fixed
-workflow identities captured in the compiled plan. A restart or identity
-change rejects the result.
+workflow identities captured in the compiled plan, together with a fresh
+machine-compatibility conclusion. It repeats that validation immediately
+before writing image/provenance files and again immediately before Asset
+Manifest publication. A restart, CPU fallback, compatibility failure, or
+identity change rejects the result; already-written candidate files are
+removed if the final publication check fails.
 
 The result is a `VerifiedImageArtifact` containing:
 
