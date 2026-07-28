@@ -718,10 +718,17 @@ def _comfyui_package_item(
         generation = generation_capability_snapshot()
         latest = latest_install_task(_COMFYUI_PACKAGE_ID, recover_interrupted=True)
         mutating = bool(latest and latest.state in {"queued", "running"})
+        generation_ready = (
+            machine.status in {"compatible", "compatible_limited"}
+            and machine.model_compatible
+            and machine.requirements_identity_verified
+            and generation.model_compatible
+            and generation.generation_ready
+        )
         status: HubStatus
         if mutating:
             status = "installing"
-        elif generation.generation_ready:
+        elif generation_ready:
             status = "ready"
         elif machine.status == "incompatible":
             status = "incompatible"
@@ -785,10 +792,10 @@ def _comfyui_package_item(
             status=status,
             installed=snapshot.installed,
             configured=snapshot.installed and model.installed,
-            ready=generation.generation_ready,
+            ready=generation_ready,
             runtime_ready=snapshot.runtime_ready,
             model_compatible=machine.model_compatible,
-            generation_ready=generation.generation_ready,
+            generation_ready=generation_ready,
             runtime_details=snapshot,
             model_details=model,
             generation_details=generation,

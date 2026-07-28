@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+from types import SimpleNamespace
+
 import hcs_api.comfyui_compatibility as compatibility
 import pytest
 
@@ -48,6 +51,44 @@ def test_fixed_contract_binds_runtime_model_workflow_and_disk() -> None:
     assert contract.disk.runtime_download_bytes == 673_583_054
     assert contract.disk.model_download_bytes == 2_132_711_147
     assert contract.cpu_fallback_allowed is False
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("spdisplays_metal4", True),
+        ("Metal supported", True),
+        ("Metal not supported", False),
+        (False, False),
+        (None, None),
+    ],
+)
+def test_mps_probe_requires_positive_system_profiler_evidence(
+    monkeypatch, value: object, expected: bool | None
+) -> None:
+    monkeypatch.setattr(
+        compatibility.shutil,
+        "which",
+        lambda _name: "/usr/bin/system_profiler",
+    )
+    monkeypatch.setattr(
+        compatibility.subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps(
+                {
+                    "SPDisplaysDataType": [
+                        {"spdisplays_mtlgpufamilysupport": value}
+                    ]
+                }
+            ),
+        ),
+    )
+
+    available, _evidence = compatibility._probe_mps()
+
+    assert available is expected
 
 
 def test_real_validated_macos_arm64_is_compatible_but_limited(
@@ -131,3 +172,59 @@ def test_force_refresh_bypasses_cached_probe(monkeypatch) -> None:
     assert calls == 1
     compatibility.machine_compatibility_snapshot(force_refresh=True)
     assert calls == 2
+
+
+def test_fixed_manifest_change_invalidates_unexpired_positive_cache(
+    monkeypatch,
+) -> None:
+    _supported(monkeypatch)
+    state = {"identity": "fixed-a", "requirements_match": True}
+    calls = 0
+
+    def backend() -> tuple[bool, str]:
+        nonlocal calls
+        calls += 1
+        return True, "fixture_metal"
+
+    monkeypatch.setattr(compatibility, "INFERENCE_BACKEND_PROBER", backend)
+    monkeypatch.setattr(
+        compatibility,
+        "_fixed_inputs_identity",
+        lambda: state["identity"],
+    )
+    monkeypatch.setattr(
+        compatibility,
+        "_requirements_match",
+        lambda _requirements: state["requirements_match"],
+    )
+
+    assert compatibility.machine_compatibility_snapshot().model_compatible is True
+    assert compatibility.machine_compatibility_snapshot().model_compatible is True
+    assert calls == 1
+
+    state.update(identity="fixed-b", requirements_match=False)
+    changed = compatibility.machine_compatibility_snapshot()
+
+    assert calls == 2
+    assert changed.status == "incompatible"
+    assert changed.model_compatible is False
+    assert changed.requirements_identity_verified is False
+
+
+def test_fixed_inputs_changing_during_probe_fail_closed(monkeypatch) -> None:
+    _supported(monkeypatch)
+    identities = iter(("before", "after"))
+    monkeypatch.setattr(
+        compatibility,
+        "_fixed_inputs_identity",
+        lambda: next(identities),
+    )
+
+    snapshot = compatibility.machine_compatibility_snapshot(force_refresh=True)
+
+    assert snapshot.status == "incompatible"
+    assert snapshot.model_compatible is False
+    assert snapshot.requirements_identity_verified is False
+    assert "requirements_identity_mismatch" in {
+        reason.code for reason in snapshot.reasons
+    }

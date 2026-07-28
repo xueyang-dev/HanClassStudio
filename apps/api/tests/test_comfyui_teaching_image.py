@@ -455,6 +455,59 @@ def test_machine_change_rejects_valid_png_before_publication(
     assert not (project / "assets/images").exists()
 
 
+def test_machine_change_at_final_manifest_boundary_rolls_back_files(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    workflow = load_workflow_pack()
+    record = _record()
+    allowed = {"value": True}
+    callbacks = 0
+    _ready_runtime(monkeypatch)
+    monkeypatch.setattr(
+        images, "_require_generation_context", lambda: (8188, record, workflow)
+    )
+    monkeypatch.setattr(
+        images, "validate_model_installation", lambda **_kwargs: record
+    )
+    monkeypatch.setattr(
+        images,
+        "IMAGE_EXECUTOR",
+        lambda _plan, _port, _maximum: (
+            _png(),
+            "123e4567-e89b-12d3-a456-426614174000",
+        ),
+    )
+
+    def compatibility_guard(_action):
+        if not allowed["value"]:
+            raise images.LocalImageCompatibilityError(
+                "machine_incompatible", "fixture changed before manifest publish"
+            )
+
+    def before_publication() -> None:
+        nonlocal callbacks
+        callbacks += 1
+        if callbacks == 3:
+            allowed["value"] = False
+
+    monkeypatch.setattr(images, "COMPATIBILITY_GUARD", compatibility_guard)
+
+    with pytest.raises(images.TeachingImageError) as error:
+        images.generate_teaching_image(
+            project,
+            _request(),
+            before_publication=before_publication,
+        )
+
+    assert error.value.code == "machine_incompatible"
+    assert callbacks == 3
+    assert not (project / "assets/data/asset_manifest.json").exists()
+    assert list(project.rglob("*.png")) == []
+    assert list(project.rglob("*.provenance.json")) == []
+
+
 def test_invalid_png_and_manifest_failure_leave_no_partial_artifact_then_retry(
     tmp_path: Path, monkeypatch
 ) -> None:

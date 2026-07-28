@@ -724,7 +724,7 @@ def _tree_identity(record: ModelInstallationRecord) -> str:
 
 def _validate_platform(
     _manifest: ComfyUIModelManifest,
-    action: Literal["install_model", "repair_model"] = "install_model",
+    action: Literal["install_model", "repair_model", "generate"] = "install_model",
 ) -> None:
     try:
         COMPATIBILITY_GUARD(action)
@@ -1268,6 +1268,7 @@ def run_model_install(
             cancel()
             progress("installing_workflow", 82, "正在校验固定官方节点工作流", total, total)
             WORKFLOW_PACK_LOADER()
+            _validate_platform(manifest, "generate")
             journal.phase = "publish_prepared"
             _write_journal(journal)
             if current:

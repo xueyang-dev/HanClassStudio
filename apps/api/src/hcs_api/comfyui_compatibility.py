@@ -193,9 +193,19 @@ class LocalImageMachineCompatibility(_StrictModel):
     checked_at: str
     expires_at: str
 
+    @model_validator(mode="after")
+    def _fail_closed_state_invariants(self) -> LocalImageMachineCompatibility:
+        compatible = self.status in {"compatible", "compatible_limited"}
+        if self.model_compatible != compatible:
+            raise ValueError("machine compatibility state is inconsistent")
+        if compatible and not self.requirements_identity_verified:
+            raise ValueError("compatible state requires verified fixed identities")
+        return self
+
 
 _CACHE_LOCK = threading.RLock()
 _CACHE: LocalImageMachineCompatibility | None = None
+_CACHE_INPUT_IDENTITY: str | None = None
 
 
 def compatibility_contract_path() -> Path:
@@ -221,6 +231,46 @@ def _read_bounded_regular_file(path: Path, maximum_bytes: int) -> bytes:
 
 def _sha256_regular_file(path: Path, maximum_bytes: int) -> str:
     return hashlib.sha256(_read_bounded_regular_file(path, maximum_bytes)).hexdigest()
+
+
+def _fixed_inputs_identity() -> str:
+    """Fingerprint code-owned inputs so a positive cache cannot outlive them."""
+    digest = hashlib.sha256()
+    inputs = (
+        (
+            "providers/comfyui/local-image-compatibility.v1.json",
+            compatibility_contract_path(),
+            64 * 1024,
+        ),
+        (
+            "providers/comfyui/runtime-manifest.v1.json",
+            storage.ROOT_DIR / "providers/comfyui/runtime-manifest.v1.json",
+            512 * 1024,
+        ),
+        (
+            "providers/comfyui/model-package-sd15-fp16.v1.json",
+            storage.ROOT_DIR
+            / "providers/comfyui/model-package-sd15-fp16.v1.json",
+            512 * 1024,
+        ),
+        (
+            "providers/comfyui/workflows/teaching-illustration-sd15-core.v1.json",
+            storage.ROOT_DIR
+            / "providers/comfyui/workflows/teaching-illustration-sd15-core.v1.json",
+            512 * 1024,
+        ),
+    )
+    for label, path, maximum_bytes in inputs:
+        digest.update(label.encode())
+        digest.update(b"\0")
+        try:
+            payload = _read_bounded_regular_file(path, maximum_bytes)
+        except OSError:
+            digest.update(b"unavailable")
+        else:
+            digest.update(hashlib.sha256(payload).digest())
+        digest.update(b"\0")
+    return digest.hexdigest()
 
 
 def load_compatibility_contract() -> LocalImageCompatibilityContract:
@@ -291,14 +341,31 @@ def _probe_mps() -> tuple[bool | None, str | None]:
         displays = payload.get("SPDisplaysDataType")
         if not isinstance(displays, list):
             return None, None
+        saw_metal_key = False
+        saw_unverifiable_value = False
         for display in displays:
             if not isinstance(display, dict):
                 continue
-            if any(
-                key.startswith(("spdisplays_metal", "spdisplays_mtl"))
-                for key in display
-            ):
+            for key, value in display.items():
+                if not key.startswith(("spdisplays_metal", "spdisplays_mtl")):
+                    continue
+                saw_metal_key = True
+                if isinstance(value, bool):
+                    if value:
+                        return True, "system_profiler_metal"
+                    continue
+                if not isinstance(value, str) or not value.strip():
+                    saw_unverifiable_value = True
+                    continue
+                normalized = value.casefold()
+                if any(
+                    marker in normalized
+                    for marker in ("not supported", "unsupported", "unavailable")
+                ):
+                    continue
                 return True, "system_profiler_metal"
+        if saw_metal_key and saw_unverifiable_value:
+            return None, None
         return False, "system_profiler_no_metal"
     except (OSError, subprocess.SubprocessError, UnicodeError, json.JSONDecodeError):
         return None, None
@@ -613,25 +680,53 @@ def _probe() -> LocalImageMachineCompatibility:
 
 
 def reset_machine_compatibility_cache() -> None:
-    global _CACHE
+    global _CACHE, _CACHE_INPUT_IDENTITY
     with _CACHE_LOCK:
         _CACHE = None
+        _CACHE_INPUT_IDENTITY = None
 
 
 def machine_compatibility_snapshot(
     *,
     force_refresh: bool = False,
 ) -> LocalImageMachineCompatibility:
-    global _CACHE
+    global _CACHE, _CACHE_INPUT_IDENTITY
     now = datetime.now(timezone.utc)
     with _CACHE_LOCK:
+        input_identity = _fixed_inputs_identity()
         if not force_refresh and _CACHE is not None:
             try:
-                if datetime.fromisoformat(_CACHE.expires_at) > now:
+                if (
+                    _CACHE_INPUT_IDENTITY == input_identity
+                    and datetime.fromisoformat(_CACHE.expires_at) > now
+                ):
                     return _CACHE
             except ValueError:
                 pass
-        _CACHE = _probe()
+        snapshot = _probe()
+        current_input_identity = _fixed_inputs_identity()
+        if current_input_identity != input_identity:
+            snapshot = snapshot.model_copy(
+                update={
+                    "status": "incompatible",
+                    "model_compatible": False,
+                    "requirements_identity_verified": False,
+                    "reasons": [
+                        *[
+                            reason
+                            for reason in snapshot.reasons
+                            if reason.code != "requirements_identity_mismatch"
+                        ],
+                        _reason(
+                            "requirements_identity_mismatch",
+                            "A fixed requirement identity changed during compatibility probing",
+                            blocking=True,
+                        ),
+                    ],
+                }
+            )
+        _CACHE = snapshot
+        _CACHE_INPUT_IDENTITY = current_input_identity
         return _CACHE
 
 
@@ -639,7 +734,12 @@ def compatibility_allows_action(
     snapshot: LocalImageMachineCompatibility,
     action: CompatibilityAction,
 ) -> bool:
-    if not snapshot.model_compatible or snapshot.free_disk_bytes is None:
+    if (
+        snapshot.status not in {"compatible", "compatible_limited"}
+        or not snapshot.model_compatible
+        or not snapshot.requirements_identity_verified
+        or snapshot.free_disk_bytes is None
+    ):
         return False
     disk = snapshot.disk_requirements
     if disk is None:

@@ -490,7 +490,7 @@ export function ProviderHubDialog({ onClose, onOpenSettings }: { onClose: () => 
               <strong>{t("provider.hub.machineCompatibility")}</strong>
               <span>{t(`provider.hub.machineCompatibility.${machine.status}`)}</span>
             </div>
-            <p>{machine.operating_system} {machine.os_version ?? ""} · {machine.architecture} · {t("provider.hub.machineMemory", { size: machine.total_memory_bytes ? formatBytes(machine.total_memory_bytes) : t("provider.hub.unknownValue") })} · {t("provider.hub.machineDisk", { size: machine.free_disk_bytes ? formatBytes(machine.free_disk_bytes) : t("provider.hub.unknownValue") })}</p>
+            <p>{machine.operating_system} {machine.os_version ?? ""} · {machine.architecture} · {t("provider.hub.machineMemory", { size: machine.total_memory_bytes != null ? formatBytes(machine.total_memory_bytes) : t("provider.hub.unknownValue") })} · {t("provider.hub.machineDisk", { size: machine.free_disk_bytes != null ? formatBytes(machine.free_disk_bytes) : t("provider.hub.unknownValue") })}</p>
             {machine.reasons.length > 0 ? <ul>
               {machine.reasons.map((reason) => {
                 const key = `provider.hub.compatibilityReason.${reason.code}`;

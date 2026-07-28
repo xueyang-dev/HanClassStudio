@@ -141,12 +141,11 @@ def _machine_snapshot(
         disk_requirements=contract.disk,
         reasons=[
             compatibility.CompatibilityReason(
-                code=(
-                    "mps_probe_failed"
-                    if status == "unknown"
-                    else "experimental_support"
-                ),
-                blocking=status == "unknown",
+                code={
+                    "unknown": "mps_probe_failed",
+                    "incompatible": "memory_below_minimum",
+                }.get(status, "experimental_support"),
+                blocking=status in {"unknown", "incompatible"},
                 message="fixture compatibility",
             )
         ],
@@ -341,6 +340,64 @@ def test_unknown_machine_compatibility_hides_mutations_and_fails_closed(
     assert rechecked.json()["machine_compatibility"]["status"] == "unknown"
 
 
+@pytest.mark.parametrize("machine_status", ["unknown", "incompatible"])
+def test_incompatible_machine_never_reuses_ready_state_but_keeps_recovery_actions(
+    tmp_path, monkeypatch, machine_status
+) -> None:
+    _isolate(tmp_path, monkeypatch)
+    machine = _machine_snapshot(status=machine_status)
+    runtime_state = {"status": "runtime_ready"}
+    monkeypatch.setattr(
+        hub,
+        "MACHINE_COMPATIBILITY_SNAPSHOT",
+        lambda **_kwargs: machine,
+    )
+    monkeypatch.setattr(
+        hub,
+        "runtime_snapshot",
+        lambda **_kwargs: _runtime_snapshot(
+            runtime_state["status"], installed=True
+        ),
+    )
+    monkeypatch.setattr(
+        hub,
+        "model_snapshot",
+        lambda **_kwargs: _model_snapshot(installed=True, ready=True),
+    )
+    monkeypatch.setattr(
+        hub,
+        "generation_capability_snapshot",
+        lambda **_kwargs: _generation_snapshot(
+            runtime_ready=True,
+            model_installed=True,
+            model_ready=True,
+            ready=True,
+        ),
+    )
+
+    running = hub._comfyui_package_item(hub.detect_hardware())
+
+    assert running.ready is False
+    assert running.generation_ready is False
+    assert {"stop_runtime", "force_stop_runtime"}.issubset(
+        running.available_actions
+    )
+    assert "check_generation" not in running.available_actions
+
+    runtime_state["status"] = "stopped"
+    stopped = hub._comfyui_package_item(hub.detect_hardware())
+
+    assert {"uninstall_runtime", "uninstall_model"}.issubset(
+        stopped.available_actions
+    )
+    assert {
+        "start_runtime",
+        "repair_runtime",
+        "repair_model",
+        "check_generation",
+    }.isdisjoint(stopped.available_actions)
+
+
 def test_comfyui_runtime_install_task_and_failure_are_backend_authoritative(tmp_path, monkeypatch) -> None:
     client = _isolate(tmp_path, monkeypatch)
     state = {"status": "not_installed", "installed": False}
@@ -466,6 +523,14 @@ def test_comfyui_runtime_lifecycle_repair_uninstall_logs_and_directory_contract(
         },
     )
     assert _wait_install(client, repaired.json()["task"]["task_id"])["state"] == "completed"
+
+    monkeypatch.setattr(
+        hub,
+        "COMPATIBILITY_GUARD",
+        lambda _action: (_ for _ in ()).throw(
+            AssertionError("owned uninstall must bypass machine compatibility")
+        ),
+    )
 
     def uninstall(_task_id, *, progress, cancel, confirmation):
         assert confirmation == summaries["uninstall"]

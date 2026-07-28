@@ -68,7 +68,8 @@ model happens to be installed.
 | macOS with a known older version | any | any | any | not supported | `incompatible` |
 | macOS | non-`arm64` | any | any | not supported | `incompatible` |
 | Windows or Linux | any | any | any | no production implementation | `incompatible` |
-| Any row with unknown OS version, memory, disk, backend, or contract identity | any | unknown | unknown | unverifiable | `unknown` |
+| Any row with an unreadable OS version, memory, disk, backend, or compatibility contract | any | unknown | unknown | unverifiable | `unknown` |
+| Any row with a known Runtime, Model Package, or Workflow Pack manifest mismatch | any | any | any | identity rejected | `incompatible` |
 
 There is no silent CPU fallback, substitute model, lower-memory profile, or
 unverified platform adapter.
@@ -139,6 +140,7 @@ facts. Its positive condition is:
 generation_ready =
   live_deep_check_requested
   AND runtime_ready
+  AND live Runtime primary inference device is MPS
   AND model_compatible
   AND model_installed
   AND exact model installation is ready
@@ -154,10 +156,14 @@ unavailable.
 The backend force-refreshes compatibility:
 
 - before Runtime install and repair;
+- again after Runtime staging and immediately before owned publication;
 - before Runtime start;
+- again immediately before spawning the managed process;
 - before model install and repair;
+- again after model staging and immediately before owned publication;
 - at generation deep preflight;
-- after provider execution and before an image can be published;
+- after provider execution, before project files are written, and immediately
+  before Asset Manifest publication;
 - when the teacher explicitly selects **Recheck compatibility**.
 
 Provider Hub pre-gates displayed actions, but this is only presentation. The
@@ -183,15 +189,50 @@ The probe reads:
 - the exact Runtime, Model Package, and Workflow Pack manifest SHA-256 values.
 
 Normal catalog reads may reuse a process-local result for at most 300 seconds.
-An expired entry is re-probed. The explicit recheck and every compatibility-
-gated install, repair, start, or generation path bypass the cache. Any
-unreadable fact, malformed response, probe failure, manifest change, or
-compatibility-contract change invalidates a positive result and fails closed.
+An expired entry is re-probed. The four code-owned contract and manifest files
+also form a cache-input fingerprint, so changing, removing, or restoring any of
+them bypasses an otherwise unexpired entry. Inputs are fingerprinted both
+before and after a probe; a change during probing is an identity mismatch and
+fails closed. The explicit recheck and every compatibility-gated install,
+repair, start, or generation path bypass the cache. Any unreadable fact,
+malformed response, probe failure, manifest change, or compatibility-contract
+change invalidates a positive result and fails closed.
+
+The pre-install probe uses positive, bounded `system_profiler` Metal evidence.
+Once ComfyUI is running, the pinned `/system_stats` contract must additionally
+report `devices[0].type == "mps"`. A missing device list, an ambiguous response,
+or `cpu` as the primary device is a Runtime identity failure; it cannot become
+`runtime_ready` or `generation_ready`.
 
 The current machine probe is not a performance benchmark. A compatible result
 means only that the fixed capability meets its installation and execution
 preconditions; it does not predict image quality, latency, or pedagogical
 fitness.
+
+## Accepted P2 operational boundaries
+
+The final boundary audit accepts the following limitations without weakening
+any backend gate:
+
+- Volatile catalog facts such as free disk and pre-start Metal evidence may be
+  displayed for up to the 300-second cache TTL. Every install, repair, start,
+  generation, and publication boundary force-refreshes before it can mutate or
+  authorize output; code-owned manifest changes invalidate the cache
+  immediately.
+- Disk evidence is the operating system's free-byte count for the nearest
+  existing ancestor of the managed Runtime root. It does not predict APFS
+  purgeable space, external quota changes, or concurrent writers. Staged writes
+  remain bounded and a failed reserve check or write rolls back without
+  claiming installation or generation readiness.
+- Stop, force-stop, and owned uninstall deliberately bypass machine
+  compatibility so an unsupported machine can recover. They do not bypass
+  process, file, root, or destructive-confirmation ownership checks. If the
+  code-owned Runtime or model manifest itself is unavailable or has the wrong
+  identity, recovery fails closed rather than stopping an unknown process or
+  deleting an unowned file; restore the exact reviewed checkout and retry.
+- Metal/MPS compatibility and a technically valid artifact are not image
+  quality evidence. Every result remains `pending_review`; **Local basic image
+  generation** is never a teaching-quality guarantee.
 
 ### Detector validation — 2026-07-28
 

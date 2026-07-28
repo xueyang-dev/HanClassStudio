@@ -1065,12 +1065,14 @@ def generate_teaching_image(
         try:
             if before_publication is not None:
                 before_publication()
+            _revalidate_generation_context(plan)
             _write_new_file(image_path, payload)
             wrote.append(image_path)
             _write_new_file(provenance_path, provenance_bytes)
             wrote.append(provenance_path)
             if before_publication is not None:
                 before_publication()
+            _revalidate_generation_context(plan)
             manifest_path = _real_directory(project_root, ("assets", "data")) / "asset_manifest.json"
             _write_manifest(manifest_path, manifest)
         except Exception:

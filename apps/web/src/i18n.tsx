@@ -676,7 +676,7 @@ const zh: Dict = {
   "provider.hub.trust.deprecated": "已弃用",
   "provider.hub.trust.blocked": "已阻止",
   "provider.hub.compatibility.compatible": "当前设备可以运行",
-  "provider.hub.compatibility.compatible_but_slow": "可以运行，但可能较慢",
+  "provider.hub.compatibility.compatible_but_slow": "兼容，但支持范围受限",
   "provider.hub.compatibility.unsupported": "当前设备不支持",
   "provider.hub.compatibility.unknown": "无法确认兼容性",
   "provider.hub.phase.preflight": "正在检查安装条件",
