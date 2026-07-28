@@ -20,6 +20,7 @@ from hcs_api.comfyui_archive import (
     ComfyUIRuntimeManifest,
     load_runtime_manifest,
 )
+from hcs_api.comfyui_compatibility import LocalImageCompatibilityError
 
 
 def _sha(data: bytes) -> str:
@@ -36,6 +37,7 @@ def _isolate(tmp_path: Path, monkeypatch) -> None:
     runtime._WORKER_HANDLES.clear()
     runtime._LOG_THREADS.clear()
     runtime._DESTRUCTIVE_CONFIRMATIONS.clear()
+    monkeypatch.setattr(runtime, "COMPATIBILITY_GUARD", lambda _action: None)
 
 
 def _write_archive(path: Path, manifest: ComfyUIRuntimeManifest) -> dict[str, bytes]:
@@ -131,6 +133,44 @@ def _confirmed_operation(operation: str) -> runtime.RuntimeOperationSummary:
         prepared.confirmation_token,
         prepared.summary.installation_identity,
     )
+
+
+def test_runtime_install_fails_closed_before_mutation_when_compatibility_is_unknown(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _isolate(tmp_path, monkeypatch)
+    _install_fakes(tmp_path, monkeypatch)
+
+    def blocked(_action):
+        raise LocalImageCompatibilityError(
+            "machine_compatibility_unknown", "fixture unknown"
+        )
+
+    monkeypatch.setattr(runtime, "COMPATIBILITY_GUARD", blocked)
+    with pytest.raises(runtime.ComfyUIRuntimeError) as error:
+        runtime.run_runtime_install("blocked-install")
+    assert error.value.code == "machine_compatibility_unknown"
+    assert runtime._journals() == {}
+
+
+def test_runtime_start_fails_closed_before_process_work_when_compatibility_is_unknown(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _isolate(tmp_path, monkeypatch)
+    actions = []
+
+    def blocked(action):
+        actions.append(action)
+        raise LocalImageCompatibilityError(
+            "machine_compatibility_unknown", "fixture unknown"
+        )
+
+    monkeypatch.setattr(runtime, "COMPATIBILITY_GUARD", blocked)
+    with pytest.raises(runtime.ComfyUIRuntimeError) as error:
+        runtime.start_runtime()
+    assert error.value.code == "machine_compatibility_unknown"
+    assert actions == ["start_runtime"]
+    assert runtime._read_process() is None
 
 
 def test_install_uses_durable_journal_atomic_publish_and_runtime_only_boundary(tmp_path: Path, monkeypatch) -> None:

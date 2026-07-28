@@ -5,8 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import platform
-import re
 import secrets
 import shutil
 import stat
@@ -20,6 +18,10 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from . import storage
+from .comfyui_compatibility import (
+    LocalImageCompatibilityError,
+    require_machine_compatibility,
+)
 from .comfyui_runtime import (
     ComfyUIRuntimeError,
     RuntimeDirectoryIdentity,
@@ -441,6 +443,7 @@ MODEL_MANIFEST_LOADER: Callable[[], ComfyUIModelManifest] = load_model_manifest
 WORKFLOW_PACK_LOADER: Callable[[], ComfyUIWorkflowPack] = load_workflow_pack
 RUNTIME_SNAPSHOT = runtime_snapshot
 DISK_USAGE = shutil.disk_usage
+COMPATIBILITY_GUARD = require_machine_compatibility
 
 
 def _model_root() -> Path:
@@ -719,22 +722,14 @@ def _tree_identity(record: ModelInstallationRecord) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def _validate_platform(manifest: ComfyUIModelManifest) -> None:
-    adapter = manifest.platforms[0]
-    machine = platform.machine().lower()
-    if platform.system() != "Darwin" or machine not in {"arm64", "aarch64"}:
-        raise ComfyUIModelError("unsupported_platform", "The fixed model package supports only macOS Apple Silicon")
-    version = tuple(int(part) for part in re.findall(r"\d+", platform.mac_ver()[0])[:2])
-    if version < (14, 0):
-        raise ComfyUIModelError("unsupported_platform", "The fixed model package requires macOS 14 or newer")
+def _validate_platform(
+    _manifest: ComfyUIModelManifest,
+    action: Literal["install_model", "repair_model"] = "install_model",
+) -> None:
     try:
-        pages = os.sysconf("SC_PHYS_PAGES")
-        page_size = os.sysconf("SC_PAGE_SIZE")
-        memory_mb = pages * page_size // (1024**2)
-    except (OSError, ValueError):
-        memory_mb = adapter.minimum_memory_mb
-    if memory_mb < adapter.minimum_memory_mb:
-        raise ComfyUIModelError("insufficient_memory", "The fixed model package requires at least 16 GB memory")
+        COMPATIBILITY_GUARD(action)
+    except LocalImageCompatibilityError as exc:
+        raise ComfyUIModelError(exc.code, exc.message) from exc
 
 
 def _assert_runtime_stopped(manifest: ComfyUIModelManifest, *, require_installed: bool) -> None:
@@ -1197,7 +1192,10 @@ def run_model_install(
     WORKFLOW_PACK_LOADER()
     with _MODEL_MUTATION_LOCK:
         recover_model_installations()
-        _validate_platform(manifest)
+        _validate_platform(
+            manifest,
+            "repair_model" if operation == "repair" else "install_model",
+        )
         _assert_runtime_stopped(manifest, require_installed=True)
         current = _read_installation()
         if operation == "install" and current is not None:

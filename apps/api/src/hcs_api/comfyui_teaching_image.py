@@ -20,6 +20,11 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .comfyui_compatibility import (
+    LocalImageCompatibilityError,
+    machine_compatibility_snapshot,
+    require_machine_compatibility,
+)
 from .comfyui_model import (
     MODEL_MANIFEST_SHA256,
     WORKFLOW_PACK_SHA256,
@@ -65,6 +70,8 @@ _OBJECT_INFO_LIMIT = 24 * 1024 * 1024
 _ASSET_MANIFEST_LIMIT = 16 * 1024 * 1024
 _CAPABILITY_CACHE_LOCK = threading.RLock()
 _CAPABILITY_CACHE: dict[str, GenerationCapabilitySnapshot] = {}
+MACHINE_COMPATIBILITY_SNAPSHOT = machine_compatibility_snapshot
+COMPATIBILITY_GUARD = require_machine_compatibility
 
 
 class TeachingImageError(RuntimeError):
@@ -156,15 +163,17 @@ class CompiledTeachingImagePlan(_StrictModel):
 
 
 class GenerationCapabilitySnapshot(_StrictModel):
-    schema_: Literal["hanclassstudio.local_image_generation_capability.v1"] = Field(
-        default="hanclassstudio.local_image_generation_capability.v1", alias="schema"
+    schema_: Literal["hanclassstudio.local_image_generation_capability.v2"] = Field(
+        default="hanclassstudio.local_image_generation_capability.v2", alias="schema"
     )
     runtime_installed: bool
     runtime_ready: bool
+    model_compatible: bool
     model_installed: bool
     model_ready: bool
     workflow_ready: bool
     generation_ready: bool
+    compatibility_contract_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     checked_at: str
     technical_error: dict[str, str] | None = None
 
@@ -274,7 +283,7 @@ def _checkpoint_is_available(object_info: Any) -> bool:
     )
 
 
-def _capability_fingerprint(runtime: Any, model: Any) -> str:
+def _capability_fingerprint(runtime: Any, model: Any, compatibility: Any) -> str:
     return _sha256_payload(
         {
             "runtime_version": runtime.version,
@@ -290,23 +299,46 @@ def _capability_fingerprint(runtime: Any, model: Any) -> str:
             "workflow_pack_id": model.workflow_pack_id,
             "workflow_version": model.workflow_version,
             "workflow_sha256": WORKFLOW_PACK_SHA256,
+            "model_compatible": compatibility.model_compatible,
+            "compatibility_status": compatibility.status,
+            "compatibility_contract_sha256": compatibility.contract_sha256,
         }
     )
 
 
 def generation_capability_snapshot(*, deep: bool = False) -> GenerationCapabilitySnapshot:
+    compatibility = MACHINE_COMPATIBILITY_SNAPSHOT(force_refresh=deep)
     runtime = runtime_snapshot()
     model = model_snapshot(deep=deep)
     workflow_ready = model.workflow_ready
     error = model.technical_error
     runtime_ready = runtime.runtime_ready
+    if not compatibility.model_compatible:
+        blocking = next(
+            (reason for reason in compatibility.reasons if reason.blocking),
+            None,
+        )
+        error = {
+            "code": (
+                "machine_compatibility_unknown"
+                if compatibility.status == "unknown"
+                else "machine_incompatible"
+            ),
+            "message": (
+                blocking.message
+                if blocking is not None
+                else "The machine is not compatible with local image generation"
+            ),
+        }
     fingerprint = (
-        _capability_fingerprint(runtime, model)
-        if deep or (runtime_ready and model.model_ready and workflow_ready)
+        _capability_fingerprint(runtime, model, compatibility)
+        if compatibility.model_compatible
+        and (deep or (runtime_ready and model.model_ready and workflow_ready))
         else ""
     )
     if (
         not deep
+        and compatibility.model_compatible
         and runtime_ready
         and model.model_ready
         and workflow_ready
@@ -316,7 +348,7 @@ def generation_capability_snapshot(*, deep: bool = False) -> GenerationCapabilit
             cached = _CAPABILITY_CACHE.get(fingerprint)
         if cached is not None:
             return cached
-    if deep:
+    if deep and compatibility.model_compatible:
         try:
             health = check_runtime_health()
             runtime_ready = health.healthy and health.identity_verified and health.custom_nodes_pristine
@@ -352,6 +384,7 @@ def generation_capability_snapshot(*, deep: bool = False) -> GenerationCapabilit
             error = {"code": exc.code, "message": exc.message}
     ready = (
         deep
+        and compatibility.model_compatible
         and runtime_ready
         and model.model_ready
         and workflow_ready
@@ -360,10 +393,12 @@ def generation_capability_snapshot(*, deep: bool = False) -> GenerationCapabilit
     snapshot = GenerationCapabilitySnapshot(
         runtime_installed=runtime.installed,
         runtime_ready=runtime_ready,
+        model_compatible=compatibility.model_compatible,
         model_installed=model.installed,
         model_ready=model.model_ready,
         workflow_ready=workflow_ready,
         generation_ready=ready,
+        compatibility_contract_sha256=compatibility.contract_sha256,
         checked_at=_iso(),
         technical_error=error,
     )
@@ -865,11 +900,14 @@ def _assert_asset_id_available(manifest: AssetManifest, asset_id: str) -> None:
 def _revalidate_generation_context(plan: CompiledTeachingImagePlan) -> None:
     """Reject output if any approved execution identity changed while it ran."""
     try:
+        COMPATIBILITY_GUARD("generate")
         runtime = runtime_snapshot(recover=False)
         current_runtime_identity = runtime_installation_identity()
         model_record = validate_model_installation(deep=False)
         current_model_identity = model_installation_identity(model_record)
         workflow = load_workflow_pack()
+    except LocalImageCompatibilityError as exc:
+        raise TeachingImageError(exc.code, exc.message) from exc
     except (ComfyUIRuntimeError, ComfyUIModelError) as exc:
         raise TeachingImageError(
             "generation_identity_mismatch",

@@ -115,6 +115,7 @@ from .provider_hub import (
     hub_catalog,
     prepare_comfyui_mutation,
     prepare_comfyui_model_mutation,
+    recheck_comfyui_machine_compatibility,
     save_online_config,
     set_online_disabled,
     start_comfyui_mutation,
@@ -1114,6 +1115,9 @@ def _provider_hub_http_error(error: ProviderHubError) -> HTTPException:
         "confirmation_invalid": 409,
         "confirmation_expired": 409,
         "confirmation_stale": 409,
+        "machine_compatibility_unknown": 409,
+        "machine_incompatible": 409,
+        "insufficient_disk": 409,
         "unsupported_platform": 400,
         "runtime_start_failed": 503,
         "runtime_start_timeout": 504,
@@ -1365,6 +1369,19 @@ def uninstall_provider_model(
 def check_provider_generation_health(package_id: str) -> dict[str, Any]:
     try:
         return check_comfyui_generation_package(package_id).model_dump(mode="json")
+    except ProviderHubError as error:
+        raise _provider_hub_http_error(error) from error
+
+
+@app.post(
+    "/api/providers/hub/packages/{package_id}/compatibility/check",
+    response_model=ProviderHubItem,
+)
+def recheck_provider_machine_compatibility(package_id: str) -> dict[str, Any]:
+    try:
+        return recheck_comfyui_machine_compatibility(package_id).model_dump(
+            mode="json"
+        )
     except ProviderHubError as error:
         raise _provider_hub_http_error(error) from error
 

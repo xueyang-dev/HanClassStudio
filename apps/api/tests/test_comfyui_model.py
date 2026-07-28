@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 import hcs_api.comfyui_model as model
+from hcs_api.comfyui_compatibility import LocalImageCompatibilityError
 import hcs_api.storage as storage
 
 
@@ -51,7 +52,9 @@ def _isolate(tmp_path: Path, monkeypatch) -> tuple[model.ComfyUIModelManifest, b
     manifest.safetensors.header_size = header_size
     manifest.safetensors.tensor_count = 1
     monkeypatch.setattr(model, "MODEL_MANIFEST_LOADER", lambda: manifest)
-    monkeypatch.setattr(model, "_validate_platform", lambda _manifest: None)
+    monkeypatch.setattr(
+        model, "_validate_platform", lambda _manifest, _action="install_model": None
+    )
     monkeypatch.setattr(
         model,
         "RUNTIME_SNAPSHOT",
@@ -103,6 +106,24 @@ def test_fixed_model_and_workflow_contracts_are_digest_pinned() -> None:
         "VAEDecode",
         "SaveImage",
     ]
+
+
+def test_model_install_platform_gate_fails_closed_when_compatibility_is_unknown(
+    monkeypatch,
+) -> None:
+    actions = []
+
+    def blocked(action):
+        actions.append(action)
+        raise LocalImageCompatibilityError(
+            "machine_compatibility_unknown", "fixture unknown"
+        )
+
+    monkeypatch.setattr(model, "COMPATIBILITY_GUARD", blocked)
+    with pytest.raises(model.ComfyUIModelError) as error:
+        model._validate_platform(model.load_model_manifest(), "repair_model")
+    assert error.value.code == "machine_compatibility_unknown"
+    assert actions == ["repair_model"]
 
 
 def test_model_install_repair_uninstall_and_tamper_detection(tmp_path, monkeypatch) -> None:

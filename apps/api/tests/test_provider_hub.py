@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 import hcs_api.main as main
+import hcs_api.comfyui_compatibility as compatibility
 import hcs_api.provider_hub as hub
 import hcs_api.provider_registry as registry
 import hcs_api.storage as storage
@@ -43,6 +44,13 @@ def _isolate(tmp_path: Path, monkeypatch) -> TestClient:
     hub._cancelled_tasks.clear()
     hub._refresh_threads.clear()
     hub._reset_video_probe_cache()
+    machine = _machine_snapshot()
+    monkeypatch.setattr(
+        hub,
+        "MACHINE_COMPATIBILITY_SNAPSHOT",
+        lambda **_kwargs: machine,
+    )
+    monkeypatch.setattr(hub, "COMPATIBILITY_GUARD", lambda _action: machine)
     return TestClient(app)
 
 
@@ -107,6 +115,46 @@ def _model_snapshot(*, installed: bool, ready: bool) -> ModelPackageSnapshot:
     )
 
 
+def _machine_snapshot(
+    *,
+    status: compatibility.CompatibilityStatus = "compatible_limited",
+    free_disk_bytes: int = 12 * 1024**3,
+) -> compatibility.LocalImageMachineCompatibility:
+    contract = compatibility.load_compatibility_contract()
+    return compatibility.LocalImageMachineCompatibility(
+        contract_id=contract.contract_id,
+        contract_version=contract.version,
+        contract_sha256=compatibility.COMPATIBILITY_CONTRACT_SHA256,
+        status=status,
+        model_compatible=status in {"compatible", "compatible_limited"},
+        operating_system="macos",
+        os_version="26.5.2",
+        architecture="arm64",
+        inference_backend="mps",
+        inference_backend_available=status != "unknown",
+        total_memory_bytes=16 * 1024**3,
+        free_disk_bytes=free_disk_bytes,
+        platform_support="experimental",
+        platform_real_validated=True,
+        requirements_identity_verified=status != "unknown",
+        requirements=contract.requirements,
+        disk_requirements=contract.disk,
+        reasons=[
+            compatibility.CompatibilityReason(
+                code=(
+                    "mps_probe_failed"
+                    if status == "unknown"
+                    else "experimental_support"
+                ),
+                blocking=status == "unknown",
+                message="fixture compatibility",
+            )
+        ],
+        checked_at=datetime.now(timezone.utc).isoformat(),
+        expires_at=(datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(),
+    )
+
+
 def _generation_snapshot(
     *,
     runtime_ready: bool,
@@ -117,10 +165,14 @@ def _generation_snapshot(
     return GenerationCapabilitySnapshot(
         runtime_installed=True,
         runtime_ready=runtime_ready,
+        model_compatible=True,
         model_installed=model_installed,
         model_ready=model_ready,
         workflow_ready=True,
         generation_ready=ready,
+        compatibility_contract_sha256=(
+            compatibility.COMPATIBILITY_CONTRACT_SHA256
+        ),
         checked_at=datetime.now(timezone.utc).isoformat(),
     )
 
@@ -153,7 +205,9 @@ def test_hub_catalog_separates_domain_layers_and_actions(tmp_path, monkeypatch) 
     assert comfyui["status"] == "not_installed"
     assert comfyui["ready"] is False
     assert comfyui["runtime_ready"] is False
+    assert comfyui["model_compatible"] is True
     assert comfyui["generation_ready"] is False
+    assert comfyui["machine_compatibility"]["status"] == "compatible_limited"
     assert comfyui["capabilities"] == [
         "local_image_runtime",
         "teaching_illustration",
@@ -167,6 +221,7 @@ def test_hub_catalog_separates_domain_layers_and_actions(tmp_path, monkeypatch) 
         "hcs.teaching-illustration-sd15-core"
     )
     assert "install_runtime" in comfyui["available_actions"]
+    assert "recheck_compatibility" in comfyui["available_actions"]
 
 
 def test_comfyui_generation_ready_requires_runtime_model_and_workflow(
@@ -243,6 +298,47 @@ def test_comfyui_generation_ready_requires_runtime_model_and_workflow(
     assert ready.ready is True
     assert ready.generation_ready is True
     assert "check_generation" in ready.available_actions
+
+
+def test_unknown_machine_compatibility_hides_mutations_and_fails_closed(
+    tmp_path, monkeypatch
+) -> None:
+    client = _isolate(tmp_path, monkeypatch)
+    unknown = _machine_snapshot(status="unknown")
+    monkeypatch.setattr(
+        hub,
+        "MACHINE_COMPATIBILITY_SNAPSHOT",
+        lambda **_kwargs: unknown,
+    )
+
+    def blocked(_action):
+        raise compatibility.LocalImageCompatibilityError(
+            "machine_compatibility_unknown", "fixture unknown"
+        )
+
+    monkeypatch.setattr(hub, "COMPATIBILITY_GUARD", blocked)
+    monkeypatch.setattr(
+        hub,
+        "runtime_snapshot",
+        lambda **_kwargs: _runtime_snapshot("not_installed", installed=False),
+    )
+    item = hub._comfyui_package_item(hub.detect_hardware())
+    assert item.model_compatible is False
+    assert item.machine_compatibility is not None
+    assert item.machine_compatibility.status == "unknown"
+    assert "install_runtime" not in item.available_actions
+    assert "recheck_compatibility" in item.available_actions
+
+    install = client.post(
+        "/api/providers/hub/packages/hcs.comfyui-runtime/install"
+    )
+    assert install.status_code == 409
+    assert install.json()["detail"]["code"] == "machine_compatibility_unknown"
+    rechecked = client.post(
+        "/api/providers/hub/packages/hcs.comfyui-runtime/compatibility/check"
+    )
+    assert rechecked.status_code == 200
+    assert rechecked.json()["machine_compatibility"]["status"] == "unknown"
 
 
 def test_comfyui_runtime_install_task_and_failure_are_backend_authoritative(tmp_path, monkeypatch) -> None:

@@ -41,6 +41,10 @@ from .comfyui_archive import (
     secure_dirfd_extraction_supported,
     sha256_file,
 )
+from .comfyui_compatibility import (
+    LocalImageCompatibilityError,
+    require_machine_compatibility,
+)
 
 
 RuntimeStatus = Literal[
@@ -90,6 +94,7 @@ PUBLIC_ERROR_CODES = frozenset({
     "runtime_identity_mismatch", "runtime_crashed", "runtime_stop_failed",
     "runtime_health_failed", "runtime_modified", "repair_failed", "uninstall_failed",
     "confirmation_invalid", "confirmation_expired", "confirmation_stale",
+    "machine_compatibility_unknown", "machine_incompatible",
     "task_conflict", "cancelled", "internal_error",
 })
 
@@ -436,6 +441,7 @@ class RuntimeSnapshot(_StrictModel):
 
 ProgressCallback = Callable[[str, int, str, int | None, int | None], None]
 CancellationCheck = Callable[[], None]
+COMPATIBILITY_GUARD = require_machine_compatibility
 
 
 def _iso() -> str:
@@ -458,6 +464,15 @@ def _runtime_manifest() -> ComfyUIRuntimeManifest:
         return load_runtime_manifest()
     except ComfyUIArchiveError as exc:
         raise ComfyUIRuntimeError("runtime_manifest_invalid", "ComfyUI Runtime manifest or dependency lock is invalid") from exc
+
+
+def _require_machine_compatibility(
+    action: Literal["install_runtime", "repair_runtime", "start_runtime"],
+) -> None:
+    try:
+        COMPATIBILITY_GUARD(action)
+    except LocalImageCompatibilityError as exc:
+        raise ComfyUIRuntimeError(exc.code, exc.message) from exc
 
 
 def _public_archive_error_code(code: str) -> str:
@@ -2296,6 +2311,10 @@ def run_runtime_install(
                     "confirmation_invalid", "Repair requires a valid backend confirmation"
                 )
             assert_runtime_operation_identity(confirmation)
+        _require_machine_compatibility(
+            "repair_runtime" if operation == "repair" else "install_runtime"
+        )
+        if operation == "repair":
             try:
                 stop_runtime(force=False)
             except ComfyUIRuntimeError as exc:
@@ -3457,6 +3476,7 @@ def check_runtime_health() -> RuntimeHealthSnapshot:
 def start_runtime() -> RuntimeHealthSnapshot:
     manifest = _runtime_manifest()
     with _PROCESS_LOCK:
+        _require_machine_compatibility("start_runtime")
         state = _read_state()
         if not state.installed:
             raise ComfyUIRuntimeError("runtime_not_installed", "Install ComfyUI Runtime before starting it")
