@@ -1,0 +1,23 @@
+{
+  "schema": "hanclassstudio.phase2c3_ablation_selection.v1",
+  "experiment_id": "phase2c3-ssd1b-prompt-parameter-ablation",
+  "stage_1_prompt_observation": {
+    "provisional_local_candidate": "P1",
+    "reason": "P1 produced a plausible exact-three-person frame in one seed and sometimes reduced broad-scene extra people, but it still failed the one-person action and classroom-pair cases and did not stably satisfy exact count across both seeds.",
+    "stable_winner": false
+  },
+  "stage_2_parameter_observation": {
+    "provisional_local_candidate": "A0",
+    "reason": "A0 retained the current baseline and was the only parameter group with an exact-three-person-looking frame in one inspected seed; A1/A2/A3 changed rendering or composition but did not consistently improve count/action/classroom relation.",
+    "stable_winner": false
+  },
+  "confirmation": {
+    "status": "not_run",
+    "reason": "The protocol permits confirmation only when the first two layers show a clear improvement. Neither layer produced a stable semantic winner, so additional seeds would add samples without testing a justified candidate.",
+    "selected_combos": []
+  },
+  "teacher_review": {
+    "status": "pending_review",
+    "automatic_scores": false
+  }
+}
