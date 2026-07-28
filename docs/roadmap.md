@@ -99,10 +99,18 @@ Provider Hub local Runtime status:
   Phase 2C adds exactly one commit-pinned Comfy Org SD 1.5 FP16 SafeTensors
   Model Package and one digest-pinned seven-core-node teaching illustration
   Workflow Pack for macOS Apple Silicon;
-- `generation_ready` requires the managed Runtime, exact model, and exact
-  workflow together; a controlled `TeachingImageRequest` can produce one
-  verified PNG with complete Runtime/model/workflow/request/plan provenance and
-  Asset Manifest registration;
+- the production capability is now frozen as **Local basic image generation**;
+  its versioned backend compatibility contract checks OS/architecture,
+  Metal/MPS, memory, action-specific disk reserve, real-validation status, and
+  the exact Runtime/model/workflow manifest identities;
+- `runtime_ready`, `model_compatible`, `model_installed`, `workflow_ready`, and
+  `generation_ready` remain separate; `unknown` compatibility fails closed and
+  install, repair, start, and generation each force a new backend probe;
+- `generation_ready` requires the managed Runtime, compatible machine, exact
+  model, and exact workflow together; a controlled `TeachingImageRequest` can
+  produce one verified PNG with complete
+  Runtime/model/workflow/request/plan provenance and Asset Manifest
+  registration;
 - the real macOS arm64 install/start/generate/stop/repair/restart/revalidate/
   stop/model-uninstall/Runtime-uninstall lifecycle passed on 2026-07-27
   Asia/Bangkok; the 512×384 artifact and provenance hashes were verified and
@@ -113,6 +121,7 @@ Provider Hub local Runtime status:
   binding, system-driver installation, or Windows/Linux model install is enabled;
 - see [Controlled ComfyUI Runtime — Phase 2B](comfyui-runtime-phase-2b.md).
 - see [Controlled ComfyUI Teaching Image — Phase 2C](comfyui-teaching-image-phase-2c.md).
+- see [Local Basic Image Capability Freeze and Compatibility Contract v1](local-basic-image-capability-freeze-v1.md).
 
 ## Artifact Ownership
 

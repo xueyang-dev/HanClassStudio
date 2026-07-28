@@ -15,6 +15,12 @@ Runtime ready
 → Asset Manifest
 ```
 
+The production slice is closed by the versioned
+[Local Basic Image Capability Freeze and Compatibility Contract v1](local-basic-image-capability-freeze-v1.md).
+That contract adds backend-authoritative machine compatibility without changing
+this fixed model, workflow, prompt profile, sampling, artifact, provenance, or
+teacher-review boundary.
+
 It is not a model marketplace or a generic ComfyUI API. Callers cannot provide
 a model URL, checkpoint name, workflow JSON, node, sampler, negative prompt,
 output path, batch size, or arbitrary graph.
@@ -138,12 +144,13 @@ restart/repair, model mutation, or identity change returns to false until a live
 joint check succeeds. Failures are cached for that same identity so a Hub
 refresh cannot turn a failed check into a false success.
 
-Provider Hub shows four independent teacher-facing facts:
+Provider Hub shows five independent teacher-facing facts:
 
 1. local Runtime usable;
-2. teaching image model installed;
-3. teaching illustration workflow ready;
-4. image generation currently available.
+2. fixed image capability compatible with this machine;
+3. teaching image model installed;
+4. teaching illustration workflow ready;
+5. image generation currently available.
 
 Installing Runtime alone therefore never renders “currently available for
 generation.”

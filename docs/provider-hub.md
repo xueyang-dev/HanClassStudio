@@ -23,9 +23,11 @@ those entries and adds the new layered capability-package contract. Existing
 settings and Registry routes remain compatible.
 
 The backend is authoritative for `status`, `compatible`, `ready`, and
-`available_actions`. The WebUI renders only returned actions. Opening the Hub
-performs local `GET` requests only; it never refreshes a remote source, saves a
-configuration, starts an installation, or tests a connection implicitly.
+`available_actions`. The fixed local-image entry additionally reports the
+separate `model_compatible` fact and its capability-specific machine snapshot.
+The WebUI renders only returned actions. Opening the Hub performs local `GET`
+requests only; it never refreshes a remote source, saves a configuration,
+starts an installation, or tests a connection implicitly.
 
 The teaching-video entry uses a process-local `VideoCapabilityProbeCache`
 instead of launching the full FFmpeg/font probe on every catalog read. A normal
@@ -162,11 +164,13 @@ fixture installer or authorize registry-provided archives.
 
 ## Phase 2B Runtime and Phase 2C fixed teaching image
 
-The ComfyUI card presents one capability package without collapsing its
-layers. `RuntimeSnapshot.generation_ready` stays false. The Hub projection adds
-the fixed model/workflow details and computes `generation_ready` only when
-Runtime, model, and workflow are jointly ready. Runtime-only installation never
-sets legacy `ready` or generation readiness.
+The ComfyUI card is presented to teachers as **Local basic image generation**.
+It keeps its internal layers separate without exposing implementation-level
+model or sampling controls. `RuntimeSnapshot.generation_ready` stays false. The
+Hub projection adds the fixed compatibility/model/workflow facts and computes
+`generation_ready` only when Runtime, machine compatibility, model, and
+workflow are jointly ready. Runtime-only installation never sets legacy
+`ready` or generation readiness.
 
 Backend actions are specific to the lifecycle:
 
@@ -177,6 +181,7 @@ check_runtime / repair_runtime / uninstall_runtime
 view_runtime_logs / open_runtime_directory
 install_model / repair_model / uninstall_model
 check_generation
+recheck_compatibility
 ```
 
 Runtime and model install, repair, and uninstall return the common asynchronous
@@ -204,6 +209,9 @@ ownership, loopback networking, recovery, repair/uninstall, real-host evidence,
 attribution, and limits are documented in
 [Controlled ComfyUI Runtime — Phase 2B](comfyui-runtime-phase-2b.md) and
 [Controlled ComfyUI Teaching Image — Phase 2C](comfyui-teaching-image-phase-2c.md).
+The complete frozen identity, four-state machine contract, action-specific disk
+reserves, reason codes, expiry, and invalidation rules are versioned in
+[Local Basic Image Capability Freeze and Compatibility Contract v1](local-basic-image-capability-freeze-v1.md).
 
 ## Online configuration and secrets
 
@@ -255,6 +263,14 @@ NVIDIA GPU/CUDA, Apple MPS, and the DirectML platform signal. Results are
 Probe failures degrade to `unknown` and never hide the catalog. No runtime speed
 estimate is shown because phase 1 has no representative benchmark.
 
+The fixed local-image capability does not use this generic result as its
+security gate. Its backend-specific probe reports `compatible`,
+`compatible_limited`, `incompatible`, or `unknown`; verifies the exact frozen
+Runtime/model/workflow requirements; and applies separate disk reserves to
+install, repair, start, and generation. `unknown` fails closed. The result may
+be cached for 300 seconds on read, while explicit recheck and every operation
+force a new probe. No CPU downgrade or substitute model is permitted.
+
 ## Add an online Provider
 
 1. Add reviewed Provider metadata and links in the built-in catalog or validated
@@ -292,9 +308,9 @@ estimate is shown because phase 1 has no representative benchmark.
 - Frontend state: exact action gating, teacher-facing filters, and direct safe/
   legacy error-envelope parsing tests.
 - Playwright: no startup refresh, explicit refresh, failed install never ready,
-  real fixture install, complete fake Runtime/model lifecycle with four truthful
-  readiness facts, unsafe archive never ready, no generic generation action,
-  mobile overflow, Escape/focus
+  real fixture install, all four local-image machine states, complete fake
+  Runtime/model lifecycle with five truthful readiness facts, unsafe archive
+  never ready, no generic generation action, mobile overflow, Escape/focus
   restoration, and explicit configuration without secret rendering or
   placeholder-model inheritance.
 - Repository gate: full `npm test` plus full Playwright E2E.
