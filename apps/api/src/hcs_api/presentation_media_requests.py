@@ -1,4 +1,4 @@
-"""Shadow-only deterministic media request identities for presentation content."""
+"""Deterministic media request identities for approved presentation content."""
 
 from __future__ import annotations
 
@@ -77,13 +77,18 @@ def build_presentation_media_request_plan(
     if report.trace_coverage != 1.0:
         _block(report, "Media request trace coverage is incomplete.")
     if requests:
-        _warn(report, "Shadow media requests are planned only; production media generation does not consume them.")
+        _warn(report, "Media requests are deterministic production identities; generated assets are reconciled through the legacy media contract.")
     report.state = "blocked" if report.blocking else "warning" if report.warnings else "pass"
-    report.notes.append("AssetManifest has no direct request-trace field; post-media shadow linkage is used.")
+    report.notes.append("AssetManifest has no direct request-trace field; post-media reconciliation preserves request provenance.")
     return plan, report
 
 
 def run_presentation_media_request_shadow(project_id: str) -> PresentationMediaRequestReport:
+    """Backward-compatible diagnostic alias for the production request stage."""
+    return run_presentation_media_request_plan(project_id)
+
+
+def run_presentation_media_request_plan(project_id: str) -> PresentationMediaRequestReport:
     payload = read_json(project_id, CONTENT_PLAN_PATH)
     if payload is None:
         report = PresentationMediaRequestReport(state="blocked", blocking=[f"Missing content plan at '{CONTENT_PLAN_PATH}'."])
@@ -173,9 +178,14 @@ def run_presentation_media_asset_linkage(project_id: str, asset_manifest: AssetM
     return links
 
 
-def _request_id(content_item_id: str, unit_id: str, media_type: str, media_role: str, source_text: str, language_ids: list[str]) -> str:
+def media_request_id_for_content(content_item_id: str, unit_id: str, media_type: str, media_role: str, source_text: str, language_ids: list[str]) -> str:
     identity = "|".join([NAMESPACE, content_item_id, unit_id, media_type, media_role, source_text.strip(), *sorted(language_ids)])
     return f"pmr_{sha256(identity.encode('utf-8')).hexdigest()[:16]}"
+
+
+def _request_id(content_item_id: str, unit_id: str, media_type: str, media_role: str, source_text: str, language_ids: list[str]) -> str:
+    """Compatibility alias retained for existing fixtures."""
+    return media_request_id_for_content(content_item_id, unit_id, media_type, media_role, source_text, language_ids)
 
 
 def _source_text(item) -> str:

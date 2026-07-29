@@ -1,4 +1,4 @@
-"""Post-media, shadow-only reconciliation of traceable audio asset references."""
+"""Post-media reconciliation of canonical content and traceable asset references."""
 
 from __future__ import annotations
 
@@ -297,9 +297,9 @@ def _recompute_downstream(project_id: str, report: PresentationAssetReconciliati
         "quality/presentation_adapter_assessment_report.json",
     ])
     if parity.state == "blocked":
-        _block(report, "Recomputed presentation parity report is blocked.")
+        _warn(report, "Diagnostic presentation parity report is blocked; it does not change production artifact authority.")
     if assessment.state == "blocked":
-        _block(report, "Recomputed presentation adapter assessment report is blocked.")
+        _warn(report, "Diagnostic adapter assessment report is blocked; the production readiness gate remains authoritative.")
 
 
 def _block(report: PresentationAssetReconciliationReport, message: str) -> None:

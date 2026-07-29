@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import shutil
 import tempfile
@@ -86,6 +87,8 @@ EXPECTED_ARTIFACTS = {
         "presentation/binding_quality_report.json",
         "presentation/abstract_activity_bindings.json",
         "presentation/presentation_blueprint.json",
+        "presentation/legacy_component_mapping.json",
+        "presentation/legacy_blueprint_provenance.json",
         "presentation/legacy_blueprint_from_v2.shadow.json",
         "presentation/legacy_component_mapping.shadow.json",
         "presentation/presentation_content_plan.json",
@@ -115,6 +118,7 @@ EXPECTED_ARTIFACTS = {
         "quality/presentation_content_report.json",
         "quality/presentation_asset_reconciliation_report.json",
         "quality/presentation_media_request_report.json",
+        "quality/presentation_revision_plan.json",
         "quality/presentation_media_projection_report.json",
         "quality/quality_report.json",
         "quality/quality_summary.md",
@@ -189,6 +193,20 @@ def read_json(project_id: str, relative_path: str | Path) -> Any | None:
         # A malformed historical artifact is unavailable evidence, not a
         # reason for project-state reads or export checks to return 500.
         return None
+
+
+def artifact_fingerprint(project_id: str, relative_path: str | Path) -> str | None:
+    """Return a stable fingerprint for a JSON artifact when it exists."""
+    payload = read_json(project_id, relative_path)
+    if payload is None:
+        return None
+    serialized = json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(serialized).hexdigest()
 
 
 def write_model(project_id: str, filename: str, model: BaseModel) -> None:
@@ -304,10 +322,11 @@ def clear_stale_state(project_id: str, *, stages: set[str]) -> None:
 def invalidate_downstream(project_id: str, dependency: str, reason: str) -> None:
     """Mark current downstream artifacts stale without deleting historical evidence."""
     downstream = {
-        "source": {"profile", "design", "presentation", "media", "render", "quality", "delivery"},
-        "ocr": {"profile", "design", "presentation", "media", "render", "quality", "delivery"},
-        "profile": {"design", "presentation", "media", "render", "quality", "delivery"},
+        "source": {"profile", "learning", "design", "presentation", "media", "render", "quality", "delivery"},
+        "ocr": {"profile", "learning", "design", "presentation", "media", "render", "quality", "delivery"},
+        "profile": {"learning", "design", "presentation", "media", "render", "quality", "delivery"},
         "design": {"presentation", "media", "render", "quality", "delivery"},
+        "learning": {"presentation", "media", "render", "quality", "delivery"},
         "blueprint": {"media", "render", "quality", "delivery"},
         "media": {"render", "quality", "delivery"},
         "render": {"quality", "delivery"},
@@ -332,7 +351,7 @@ def _effective_stale_state(
     stages = set(stored.stale_stages)
     reasons = list(stored.reasons)
     profile_state = read_profile_state(project_id, profile)
-    all_downstream = {"profile", "design", "presentation", "media", "render", "quality", "delivery"}
+    all_downstream = {"profile", "learning", "design", "presentation", "media", "render", "quality", "delivery"}
     if profile_state == "stale":
         stages.update(all_downstream)
         if "Profile confirmation is stale; downstream artifacts require regeneration." not in reasons:
@@ -347,6 +366,40 @@ def _effective_stale_state(
         legacy_reason = "Legacy project artifact lineage is unknown; rerun required before preview or export."
         if legacy_reason not in reasons:
             reasons.append(legacy_reason)
+
+    if blueprint and blueprint.artifact_role == "legacy_compatibility":
+        provenance = read_json(project_id, "presentation/legacy_blueprint_provenance.json")
+        expected_fingerprint = provenance.get("legacy_blueprint_fingerprint") if isinstance(provenance, dict) else None
+        if expected_fingerprint:
+            actual_payload = json.dumps(
+                blueprint.model_dump(mode="json"),
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+            actual_fingerprint = hashlib.sha256(actual_payload).hexdigest()
+            if actual_fingerprint != expected_fingerprint:
+                stages.update({"presentation", "media", "render", "quality", "delivery"})
+                reason = "Legacy compatibility Blueprint changed after canonical compilation; rerun presentation compilation."
+                if reason not in reasons:
+                    reasons.append(reason)
+        upstream_fingerprints = provenance.get("upstream_artifact_fingerprints", {}) if isinstance(provenance, dict) else {}
+        if isinstance(upstream_fingerprints, dict):
+            changed_upstream = [
+                path
+                for path, expected in upstream_fingerprints.items()
+                if isinstance(path, str)
+                and isinstance(expected, str)
+                and artifact_fingerprint(project_id, path) != expected
+            ]
+            if changed_upstream:
+                stages.update({"presentation", "media", "render", "quality", "delivery"})
+                reason = (
+                    "State-Evidence upstream artifacts changed after canonical compilation; "
+                    "rerun presentation compilation."
+                )
+                if reason not in reasons:
+                    reasons.append(reason)
 
     return stored.model_copy(update={
         "stale": bool(stored.stale or stages),
@@ -458,6 +511,9 @@ def get_project_state(project_id: str) -> ProjectState:
         "source_material": source is not None,
         "lesson_profile": profile is not None,
         "lesson_blueprint": blueprint is not None,
+        "canonical_presentation": (root / "presentation/presentation_blueprint.json").is_file(),
+        "legacy_component_mapping": (root / "presentation/legacy_component_mapping.json").is_file(),
+        "legacy_blueprint_provenance": (root / "presentation/legacy_blueprint_provenance.json").is_file(),
         "asset_manifest": manifest is not None,
         "render": lesson_exists,
         "quality_report": report is not None,
@@ -566,7 +622,7 @@ def _gate_summary(
     readiness = _gate_status(project_id, "quality/presentation_readiness_report.json")
     binding = _gate_status(project_id, "presentation/binding_quality_report.json")
     quality = _gate_status(project_id, "quality/quality_report.json")
-    if stale_stages.intersection({"source", "ocr", "profile", "design"}):
+    if stale_stages.intersection({"source", "ocr", "profile", "learning", "design"}):
         evidence = _mark_gate_stale(evidence)
     if stale_stages.intersection({"presentation", "media"}):
         readiness = _mark_gate_stale(readiness)
@@ -579,7 +635,14 @@ def _gate_summary(
     root = project_dir(project_id)
     lesson_path = root / "courseware" / "lesson.html"
     if blueprint is None:
-        technical_blockers.append("Blueprint artifact is missing")
+        technical_blockers.append("Legacy compatibility blueprint artifact is missing")
+    for path, label in (
+        ("presentation/presentation_blueprint.json", "Canonical presentation blueprint"),
+        ("presentation/legacy_component_mapping.json", "Legacy component mapping"),
+        ("presentation/legacy_blueprint_provenance.json", "Legacy blueprint provenance"),
+    ):
+        if not (root / path).is_file():
+            technical_blockers.append(f"{label} artifact is missing")
     if (render_reason := _render_artifact_reason(lesson_path)) is not None:
         technical_blockers.append(render_reason)
 
@@ -727,9 +790,18 @@ def _project_stages(
         StageStatus(
             stage_id="presentation",
             state=presentation_state,
-            required_artifacts=["blueprints/lesson_blueprint.json", "presentation/activity_bindings.json"],
+        required_artifacts=[
+            "presentation/presentation_blueprint.json",
+            "presentation/presentation_content_plan.json",
+            "presentation/presentation_media_request_plan.json",
+            "presentation/abstract_activity_bindings.json",
+            "blueprints/lesson_blueprint.json",
+            "presentation/legacy_component_mapping.json",
+            "presentation/legacy_blueprint_provenance.json",
+            "presentation/activity_bindings.json",
+        ],
             blockers=presentation_blockers,
-            available_actions=["edit_blueprint", "generate_media"] if blueprint else ["generate_blueprint"],
+            available_actions=["generate_media"] if blueprint else ["generate_blueprint"],
         ),
         StageStatus(
             stage_id="quality",
@@ -756,7 +828,7 @@ def _project_stages(
     ]
     stale_aliases = {
         "profile": {"profile"},
-        "design": {"design"},
+        "design": {"design", "learning"},
         "presentation": {"presentation", "media"},
         "quality": {"render", "quality"},
         "delivery": {"delivery"},
@@ -893,6 +965,16 @@ def zip_output(project_id: str, force: bool = False, classroom: bool = False) ->
 
         extra_data = {
             "sources/source_material.json": "assets/data/source_material.json",
+            "learning/learning_state_plan.json": "assets/data/learning_state_plan.json",
+            "learning/evidence_plan.json": "assets/data/evidence_plan.json",
+            "learning/activity_plan.json": "assets/data/activity_plan.json",
+            "quality/evidence_alignment_report.json": "assets/data/evidence_alignment_report.json",
+            "presentation/abstract_activity_bindings.json": "assets/data/abstract_activity_bindings.json",
+            "presentation/presentation_blueprint.json": "assets/data/presentation_blueprint.json",
+            "presentation/presentation_content_plan.json": "assets/data/presentation_content_plan.json",
+            "presentation/presentation_media_request_plan.json": "assets/data/presentation_media_request_plan.json",
+            "presentation/legacy_component_mapping.json": "assets/data/legacy_component_mapping.json",
+            "presentation/legacy_blueprint_provenance.json": "assets/data/legacy_blueprint_provenance.json",
             "blueprints/lesson_blueprint.json": "assets/data/lesson_blueprint.json",
             "blueprints/interaction_plan.json": "assets/data/interaction_plan.json",
             "blueprints/media_plan.json": "assets/data/media_plan.json",
@@ -913,6 +995,13 @@ def zip_output(project_id: str, force: bool = False, classroom: bool = False) ->
 def _assert_export_technical_artifacts(project_id: str, root: Path) -> None:
     if read_model(project_id, "lesson_blueprint.json", LessonBlueprint) is None:
         raise PermissionError("Blueprint artifact is missing; export cannot proceed")
+    for path, label in (
+        ("presentation/presentation_blueprint.json", "Canonical presentation blueprint"),
+        ("presentation/legacy_component_mapping.json", "Legacy component mapping"),
+        ("presentation/legacy_blueprint_provenance.json", "Legacy blueprint provenance"),
+    ):
+        if not (root / path).is_file():
+            raise PermissionError(f"{label} artifact is missing; export cannot proceed")
     lesson_path = root / "courseware" / "lesson.html"
     if (reason := _render_artifact_reason(lesson_path)) is not None:
         raise PermissionError(f"{reason}; export cannot proceed")

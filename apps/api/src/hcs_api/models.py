@@ -288,12 +288,17 @@ class LessonSlide(BaseModel):
 
 
 class LessonBlueprint(BaseModel):
+    """Renderer compatibility input, never the teaching-design authority."""
+
     route_hint: str = ""
     lesson_title: str = ""
     objectives: list[str] = Field(default_factory=list)
     key_vocabulary: list[dict[str, str]] = Field(default_factory=list)
     grammar_points: list[str] = Field(default_factory=list)
     slides: list[LessonSlide] = Field(default_factory=list)
+    artifact_role: Literal["legacy_compatibility", "legacy_diagnostic"] = "legacy_compatibility"
+    canonical_source_artifact: str = ""
+    provenance_artifact: str = ""
 
 
 ThemeDecisionSource = Literal[
@@ -872,6 +877,8 @@ class ProviderCapabilityDescriptor(BaseModel):
     configured: bool = False
     available: bool = False
     experimental: bool = False
+    production_ready: bool = True
+    production_unavailable_reason: str | None = None
     unavailable_reason: str | None = None
     official_homepage_url: str | None = None
     api_signup_url: str | None = None
@@ -1914,7 +1921,7 @@ class PresentationMediaRequestPlan(BaseModel):
     schema_: str = Field(default="hanclassstudio.presentation_media_requests.v1", alias="schema")
     requests: list[PresentationMediaRequest] = Field(default_factory=list)
     source_content_plan_path: str = "presentation/presentation_content_plan.json"
-    generation_strategy: str = "shadow_request_identity_only"
+    generation_strategy: str = "production_request_identity"
     deterministic: bool = True
     warnings: list[str] = Field(default_factory=list)
     trace: list[PresentationTrace] = Field(default_factory=list)
@@ -1938,7 +1945,7 @@ class PresentationMediaRequestReport(BaseModel):
     deterministic: bool = True
     trace_coverage: float = 0.0
     asset_manifest_trace_supported: bool = False
-    generation_integration_mode: str = "shadow_linkage"
+    generation_integration_mode: str = "legacy_adapter_media"
     source_artifacts_checked: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
 
@@ -2054,7 +2061,7 @@ class PresentationMediaProjectionLinkPlan(BaseModel):
 
 
 class PresentationShadowReport(BaseModel):
-    """Status for the non-production v2 compiler path, not a pedagogical gate."""
+    """Diagnostic status for the canonical presentation compiler."""
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True, serialize_by_alias=True)
 
@@ -2064,6 +2071,68 @@ class PresentationShadowReport(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     blocking: list[str] = Field(default_factory=list)
     compatibility_contract_valid: bool = False
+
+
+class LegacyComponentMapping(BaseModel):
+    """Non-learner-facing trace from an approved unit to a legacy target."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, serialize_by_alias=True)
+
+    schema_: str = Field(default="hanclassstudio.legacy_component_mapping_entry.v1", alias="schema")
+    mapping_id: str
+    presentation_unit_id: str
+    binding_id: str
+    activity_id: str
+    evidence_ids: list[str] = Field(default_factory=list)
+    content_item_id: str | None = None
+    legacy_slide_id: int | None = None
+    legacy_component_id: str | None = None
+    structural_role: str = "learner_interaction"
+    learner_visible: bool = True
+    trace: PresentationTrace
+
+
+class LegacyComponentMappingPlan(BaseModel):
+    """Deterministic adapter trace kept outside learner-facing courseware."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, serialize_by_alias=True)
+
+    schema_: str = Field(default="hanclassstudio.legacy_component_mapping.v2", alias="schema")
+    state: QualityState = "pass"
+    mappings: list[LegacyComponentMapping] = Field(default_factory=list)
+    canonical_blueprint_path: str = "presentation/presentation_blueprint.json"
+    legacy_blueprint_path: str = "blueprints/lesson_blueprint.json"
+    canonical_blueprint_fingerprint: str = ""
+    legacy_blueprint_fingerprint: str = ""
+    compatibility_artifact: bool = True
+    deterministic: bool = True
+    warnings: list[str] = Field(default_factory=list)
+    blocking: list[str] = Field(default_factory=list)
+
+
+class LegacyBlueprintProvenance(BaseModel):
+    """Provenance manifest for the legacy renderer compatibility artifact."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, serialize_by_alias=True)
+
+    schema_: str = Field(default="hanclassstudio.legacy_blueprint_provenance.v1", alias="schema")
+    state: QualityState = "pass"
+    artifact_role: Literal["legacy_compatibility"] = "legacy_compatibility"
+    adapter: str = "adapt_canonical_presentation_blueprint"
+    canonical_blueprint_path: str = "presentation/presentation_blueprint.json"
+    mapping_artifact_path: str = "presentation/legacy_component_mapping.json"
+    legacy_blueprint_path: str = "blueprints/lesson_blueprint.json"
+    canonical_blueprint_fingerprint: str = ""
+    legacy_blueprint_fingerprint: str = ""
+    source_artifacts: list[str] = Field(default_factory=list)
+    upstream_artifact_fingerprints: dict[str, str] = Field(default_factory=dict)
+    presentation_unit_count: int = 0
+    legacy_slide_count: int = 0
+    legacy_component_count: int = 0
+    learner_visible_mapping_count: int = 0
+    deterministic: bool = True
+    warnings: list[str] = Field(default_factory=list)
+    blocking: list[str] = Field(default_factory=list)
 
 
 class PresentationParityReport(BaseModel):

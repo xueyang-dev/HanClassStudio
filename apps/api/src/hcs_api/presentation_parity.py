@@ -140,11 +140,17 @@ def _load_optional(project_id: str, path: str, model_type, report: PresentationP
 
 def _adapt(adapter, canonical, content_plan):
     if content_plan is None:
-        return adapter(canonical)
+        try:
+            return adapter(canonical, include_diagnostic_trace=True)
+        except TypeError:
+            return adapter(canonical)
     try:
-        return adapter(canonical, content_plan)
+        return adapter(canonical, content_plan, include_diagnostic_trace=True)
     except TypeError:
-        return adapter(canonical)
+        try:
+            return adapter(canonical, content_plan)
+        except TypeError:
+            return adapter(canonical)
 
 
 def _component_count(blueprint: LessonBlueprint) -> int:

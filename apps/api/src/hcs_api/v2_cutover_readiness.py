@@ -195,6 +195,7 @@ def run_v2_internal_html_cutover(
     legacy_before = legacy_html.read_bytes() if legacy_html.exists() else None
     render_lesson(
         project_root, profile, adapted, manifest, quality_report,
+        render_mode="diagnostic",
         output_filename=Path(INTERNAL_HTML_PATH).name,
     )
     rendered_review = run_v2_rendered_output_review(
@@ -405,7 +406,7 @@ def _check_report_warnings(report, adapter, parity, request) -> None:
             _block(report, f"Parity warning is not accepted for the internal experiment: {warning}")
         _warn(report, f"Parity: {warning}")
     for warning in request.warnings:
-        if "planned only" not in warning:
+        if "planned only" not in warning and "production identities" not in warning:
             _block(report, f"Media-request warning is not accepted for the internal experiment: {warning}")
         _warn(report, f"Media request: {warning}")
 
@@ -448,7 +449,13 @@ def _surface_gate_warnings(report, reports: dict[str, Any]) -> None:
 
 def _adapt(report, canonical, content) -> LessonBlueprint | None:
     try:
-        adapted = LessonBlueprint.model_validate(adapt_canonical_presentation_blueprint(canonical, content).model_dump(mode="json"))
+        adapted = LessonBlueprint.model_validate(
+            adapt_canonical_presentation_blueprint(
+                canonical,
+                content,
+                include_diagnostic_trace=True,
+            ).model_dump(mode="json")
+        )
     except Exception as exc:
         _block(report, f"Compatibility adapter cannot produce a LessonBlueprint input: {exc}")
         return None

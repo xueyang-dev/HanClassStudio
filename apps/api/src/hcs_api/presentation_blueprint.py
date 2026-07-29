@@ -1,4 +1,4 @@
-"""Shadow-only binding-first presentation compiler.
+"""Binding-first canonical presentation compiler.
 
 This module reads the State-Evidence kernel artifacts only.  It intentionally
 does not import or read the legacy lesson blueprint or renderer contracts.
@@ -32,13 +32,13 @@ CANONICAL_BLUEPRINT_PATH = "presentation/presentation_blueprint.json"
 SHADOW_REPORT_PATH = "quality/presentation_shadow_report.json"
 
 
-def compile_shadow_presentation(
+def compile_canonical_presentation(
     state_plan: LearningStatePlan,
     evidence_plan: EvidencePlan,
     activity_plan: ActivityPlan,
     alignment_report: EvidenceAlignmentReport,
 ) -> tuple[AbstractPresentationBindingPlan, CanonicalPresentationBlueprint | None, PresentationShadowReport]:
-    """Compile kernel artifacts into a non-production presentation projection."""
+    """Compile kernel artifacts into the authoritative presentation contract."""
     bindings = build_abstract_presentation_bindings(evidence_plan, activity_plan, alignment_report)
     if bindings.state == "blocked":
         return bindings, None, PresentationShadowReport(
@@ -56,6 +56,20 @@ def compile_shadow_presentation(
         warnings=list(bindings.warnings),
         compatibility_contract_valid=False,
     )
+
+
+def compile_shadow_presentation(
+    state_plan: LearningStatePlan,
+    evidence_plan: EvidencePlan,
+    activity_plan: ActivityPlan,
+    alignment_report: EvidenceAlignmentReport,
+) -> tuple[AbstractPresentationBindingPlan, CanonicalPresentationBlueprint | None, PresentationShadowReport]:
+    """Backward-compatible diagnostic alias for the canonical compiler.
+
+    Existing parity fixtures may still call this name.  Production code uses
+    :func:`compile_canonical_presentation` directly.
+    """
+    return compile_canonical_presentation(state_plan, evidence_plan, activity_plan, alignment_report)
 
 
 def build_abstract_presentation_bindings(
@@ -131,7 +145,8 @@ def build_canonical_presentation_blueprint(
         warnings=list(bindings.warnings),
         source_artifacts=list(KERNEL_SOURCE_ARTIFACTS),
         compatibility_notes=[
-            "Shadow-only v2 artifact; production renderers continue to use the legacy presentation contract.",
+            "Canonical presentation authority is compiled from State-Evidence artifacts.",
+            "Legacy renderers consume only the deterministic compatibility adapter output.",
             "Teacher-only content is referenced by channel and is not included in learner_facing_content.",
         ],
     )
