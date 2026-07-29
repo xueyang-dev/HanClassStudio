@@ -8,7 +8,7 @@ handoff instead of pretending that Codex is an OpenAI-compatible API.
 
 Two Provider IDs are exposed by the backend capability catalog:
 
-- `codex_chatgpt` for Blueprint generation;
+- `codex_chatgpt` for explicit legacy/diagnostic Blueprint fixtures only;
 - `codex_image` for raster image generation.
 
 Both require the same user-generated bridge token. A Provider is `configured` after
@@ -26,9 +26,11 @@ capability responses, jobs, and logs never return the token.
    `POST /api/providers/codex-bridge/heartbeat`
 
    with `{"capabilities":["llm","image"]}` (or only the configured subset).
-3. A normal HanClassStudio Blueprint or media action creates a project-scoped,
-   schema-bound job and returns structured HTTP 409
-   `codex_agent_action_required`. It does not report the stage as completed.
+3. A normal HanClassStudio media action can create a project-scoped,
+   schema-bound image job. The normal Blueprint endpoint returns structured HTTP
+   409 `llm_production_contract_unsupported` for this provider until the bridge
+   emits upstream State–Evidence analysis artifacts. It never falls back to a
+   complete LLM-authored production Slides payload.
 4. The agent reads pending work from:
 
    `GET /api/providers/codex-bridge/jobs?state=pending`
@@ -41,7 +43,9 @@ capability responses, jobs, and logs never return the token.
 
 ## Validation and ownership
 
-- Blueprint results must validate as `LessonBlueprint` before a job can complete.
+- Legacy diagnostic Blueprint results must validate as `LessonBlueprint` before a
+  diagnostic job can complete; they are not accepted as production presentation
+  authority.
 - Image results must be PNG, JPEG, or WebP with a valid decodable header and a
   maximum payload size of 25 MB.
 - Completed jobs are immutable; a second submission is rejected.

@@ -23,12 +23,11 @@ runtime/projects/<project_id>/agent/AGENT_RULES.md
 
 - `specs/lesson_spec.md`
 - `specs/spec_lock.json`
-- `blueprints/lesson_blueprint.json`
-- `blueprints/interaction_plan.json`
-- `blueprints/media_plan.json`
-- `assets/data/asset_manifest.json` only when media references are intentionally changed
+- `learning/learning_state_plan.json`
+- `learning/evidence_plan.json`
+- `learning/activity_plan.json`
 
-These are legacy production authoring and compatibility artifacts. Editing them does not make them the pedagogical authority of the v2 path. If a request changes goals, evidence, activities, learner constraints, or success criteria, update/regenerate the owned learning artifacts and rerun evidence alignment before presentation compilation.
+These are upstream workflow artifacts. `blueprints/lesson_blueprint.json`, the canonical presentation blueprint, media plans, and renderer outputs are read-only generated artifacts. If a request changes goals, evidence, activities, learner constraints, or success criteria, update the owned learning artifacts and rerun the canonical presentation stage before rendering.
 
 ## Files An Agent Must Not Edit
 
@@ -64,10 +63,10 @@ Validation does not render, export, or mutate `courseware/` and `exports/`. It r
 3. HanClassStudio generates specs and blueprints.
 4. Teacher clicks Agent Handoff.
 5. HanClassStudio writes `agent/AGENT_TASK.md` and `agent/AGENT_RULES.md`.
-6. The external Agent reads the rules and edits allowed artifacts.
-7. Teacher returns to HanClassStudio and runs Validate Agent Output.
-8. If validation is blocked, the Agent fixes artifacts.
-9. If validation passes or only warns, HanClassStudio renders.
+6. The external Agent reads the rules and edits only upstream workflow artifacts.
+7. Teacher returns to HanClassStudio and runs the Blueprint stage to compile canonical presentation and compatibility artifacts.
+8. Teacher runs Validate Agent Output; validation cannot authorize direct legacy Blueprint edits.
+9. If validation passes or only warns, HanClassStudio renders through the adapter output.
 10. HanClassStudio runs the quality gate.
 11. If quality is not blocked, HanClassStudio exports the offline ZIP or the derived Editable PPTX.
 

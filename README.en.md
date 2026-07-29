@@ -29,8 +29,9 @@ The core philosophy is **State-first, Evidence-first**: instead of asking "what 
 ```
 Phase 2B: substantially complete
 Phase 2C: internal technical validation complete
+State–Evidence production cutover phase 1: complete
 Real teaching validation: not started
-Production v2 cutover: not started
+LLM upstream migration: pending
 ```
 
 The codebase now has a complete production pipeline — from material upload and AI analysis to teaching kernel generation, courseware review, auto-revision, dual HTML/PPTX export, and quality gates.

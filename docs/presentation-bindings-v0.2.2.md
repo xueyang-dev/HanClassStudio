@@ -1,10 +1,10 @@
 # Presentation Contracts And Bindings
 
-**Status**: Phase 2B migration contract
+**Status**: State–Evidence production cutover contract
 
-**Production**: legacy v1 binding path
+**Production**: canonical presentation → deterministic legacy adapter → v1 renderer binding path
 
-**Future path**: canonical v2 presentation contracts in shadow/internal mode
+**Diagnostic path**: parity and internal rendered-output reports
 
 ## Why This Layer Exists
 
@@ -14,17 +14,18 @@ The presentation layer translates already-approved activities and evidence into 
 
 ## Two Binding Models During Migration
 
-### v1 production binding
+### v1 renderer binding
 
 `presentation/activity_bindings.json` maps activity/evidence trace to an existing legacy slide and component:
 
 ```text
-Legacy LessonBlueprint
+Canonical Presentation Blueprint
+→ deterministic legacy LessonBlueprint adapter
 → v1 PresentationBinding with slide_id/component_id
 → existing HTML/PPTX renderers
 ```
 
-It remains necessary for the current production renderer contract. It may centralize compatibility matching, but it is not the future canonical Kernel-to-Presentation contract and must not become pedagogical authority.
+It remains necessary for the existing renderer contract. It is a compatibility projection, not an authoring surface and not pedagogical authority.
 
 ### v2 abstract binding
 
@@ -39,7 +40,7 @@ LearningActivity + EvidenceSpec
 
 The abstract model uses stable activity, evidence, content, and presentation-unit references. It has no `slide_id`, `component_id`, layout coordinates, font/color data, or exact renderer component identity.
 
-## Canonical v2 Presentation Flow
+## Canonical Production Presentation Flow
 
 ```text
 Learning State / Evidence / Activity / Language artifacts
@@ -47,8 +48,9 @@ Learning State / Evidence / Activity / Language artifacts
 → presentation/presentation_media_request_plan.json
 → presentation/abstract_activity_bindings.json
 → presentation/presentation_blueprint.json
-→ shadow LegacyLessonBlueprint adapter
-→ parity, capability, and rendered-output diagnostics
+→ deterministic LegacyLessonBlueprint compatibility artifact
+→ existing HTML/PPTX renderers
+→ quality gates and export
 ```
 
 Presentation Content owns component-neutral prompts, options, accepted-response projections, matching pairs, media references, learner-safe hints, and provenance. Evidence owns acceptance semantics; Activity owns interaction flow; the Binding owns presentation-mode mapping; the Canonical Blueprint owns ordered renderer-neutral units.
@@ -84,19 +86,23 @@ Teacher-only evidence may route to speaker notes, teacher observation, teacher H
 
 ## Current Execution Status
 
-Implementation note: the current shadow orchestrator materializes abstract bindings and a canonical skeleton immediately after evidence alignment, then generates optional content and enriches the canonical blueprint with content references. This is a migration sequencing seam, not a change in ownership: bindings do not generate content or pedagogy, and the final canonical blueprint must reference the content contract. The target dependency order remains content/media contracts before final canonical compilation.
+Implementation note: the production orchestrator materializes content and media-request contracts, abstract bindings, and the canonical blueprint after evidence alignment, then enriches the canonical blueprint with reconciled asset references. The compiler and adapter remain deterministic; bindings do not generate content or pedagogy.
 
 ### Production
 
 ```text
-blueprints/lesson_blueprint.json
+State-Evidence kernel
+→ canonical content/media/binding/presentation artifacts
+→ presentation/legacy_component_mapping.json
+→ presentation/legacy_blueprint_provenance.json
+→ adapter-generated blueprints/lesson_blueprint.json
 → presentation/activity_bindings.json
 → presentation readiness
 → existing HTML/PPTX renderers
 → export
 ```
 
-### Shadow/internal
+### Diagnostic/internal
 
 ```text
 Kernel
@@ -121,17 +127,21 @@ The internal route is disabled by default and uses whole-lesson routing. Its cur
 Evidence Alignment
 → Presentation Content
 → Media Request
-→ Media Projection / Asset Reconciliation when required
 → Abstract Binding / Canonical Blueprint
-→ Adapter Assessment
-→ Structural Parity
 → Presentation Readiness
-→ internal cutover readiness
-→ rendered-output review
-→ future aggregate export decision
+→ Legacy Adapter
+→ Media generation and asset reconciliation
+→ deterministic adapter refresh from reconciled content
+→ Render / Quality
+→ Export
+
+Parity, adapter assessment, projection, and internal rendered-output review are
+diagnostic reports. They can explain a production run but do not replace the
+authoritative artifacts or gates above.
 ```
 
-A downstream warning cannot override an upstream blocked state. Shadow reports are diagnostic and must not authorize public export.
+A downstream warning cannot override an upstream blocked state. Shadow/parity
+reports are diagnostic and must not authorize public export.
 
 ## Migration Rules
 
@@ -144,4 +154,4 @@ A downstream warning cannot override an upstream blocked state. Shadow reports a
 
 ## Next Milestone
 
-Phase 2B is substantially complete and Phase 2C has completed internal technical validation. The next milestone is a teacher-led three-lesson pilot using the supported modes, followed by product work selected from observed teaching and editing problems. See [roadmap.md](roadmap.md).
+The first production cutover is complete. The next milestone is upstream migration of non-deterministic LLM providers, followed by a teacher-led three-lesson pilot using the production canonical path. See [roadmap.md](roadmap.md).
