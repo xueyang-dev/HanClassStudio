@@ -7,7 +7,6 @@ import type {
   ArtifactTree,
   ComponentRegistry,
   EditablePptxExportResponse,
-  LessonBlueprint,
   LessonProfile,
   OcrStatusResponse,
   ProviderInstallLog,
@@ -90,14 +89,6 @@ export async function saveProfile(projectId: string, profile: LessonProfile, exp
 
 export async function generateBlueprint(projectId: string, expectedRevision?: number | null): Promise<ProjectState> {
   return request<ProjectState>(withExpectedRevision(`/api/projects/${projectId}/blueprint`, expectedRevision), { method: "POST" });
-}
-
-export async function saveBlueprint(projectId: string, blueprint: LessonBlueprint, expectedRevision?: number | null): Promise<ProjectState> {
-  return request<ProjectState>(withExpectedRevision(`/api/projects/${projectId}/blueprint`, expectedRevision), {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(blueprint)
-  });
 }
 
 export async function generateMedia(projectId: string, forceRegenerate = false, expectedRevision?: number | null): Promise<ProjectState> {

@@ -67,7 +67,6 @@ import {
   renderProject,
   reviewMedia,
   runPipeline,
-  saveBlueprint,
   saveProfile,
   uploadProject,
   validateAgentOutput
@@ -1144,7 +1143,7 @@ export function App() {
             <StageNotice stage={project?.stages?.find((item) => item.stage_id === "presentation")} />
             <p className="production-note">{t("presentation.compatibility")}</p>
             {blueprint ? (
-              <BlueprintEditor blueprint={blueprint} componentRegistry={componentRegistry} componentOptions={componentOptions} editable={stageAccess.presentation.editable} onChange={setBlueprint} />
+              <BlueprintEditor blueprint={blueprint} componentRegistry={componentRegistry} componentOptions={componentOptions} editable={false} />
             ) : (
               <EmptyState text={t("presentation.empty")} />
             )}
@@ -1159,26 +1158,13 @@ export function App() {
               )}
               <button
                 type="button"
-                className="secondary"
-                disabled={!project || !blueprint || !!busy || !canUseAction("presentation", "edit_blueprint")}
-                onClick={() => project && blueprint && run(t("busy.savingOutline"), () => saveBlueprint(project.project_id, blueprint, project.project_revision))}
-              >
-                <Save size={18} aria-hidden="true" />
-                {t("btn.saveOutline")}
-              </button>
-              <button
-                type="button"
                 className="primary"
                 disabled={!project || !blueprint || !!busy || !canUseAction("presentation", "generate_media")}
                 onClick={() =>
                   project &&
-                  blueprint &&
                   run(
                     t("busy.generatingMedia"),
-                    async () => {
-                      const saved = await saveBlueprint(project.project_id, blueprint, project.project_revision);
-                      return generateMedia(project.project_id, false, saved.project_revision);
-                    },
+                    () => generateMedia(project.project_id, false, project.project_revision),
                     "quality"
                   )
                 }
@@ -1788,6 +1774,14 @@ function CapabilityConfigPanel({
       {cfg && (!selectedProvider || !selectedProvider.implemented || !selectedProvider.available) && (
         <div className="notice error" role="status">
           {selectedProvider?.unavailable_reason ? localizeBackendMessage(selectedProvider.unavailable_reason, t) : t("provider.unavailable")}
+        </div>
+      )}
+
+      {cfg && selectedProvider?.production_ready === false && (
+        <div className="notice warning" role="status">
+          {selectedProvider.production_unavailable_reason
+            ? localizeBackendMessage(selectedProvider.production_unavailable_reason, t)
+            : t("provider.productionUnsupported")}
         </div>
       )}
 
@@ -2692,7 +2686,7 @@ function BlueprintEditor({
   componentRegistry: ComponentRegistry;
   componentOptions: string[];
   editable?: boolean;
-  onChange: (blueprint: LessonBlueprint) => void;
+  onChange?: (blueprint: LessonBlueprint) => void;
 }) {
   const { t } = useI18n();
   const [expandedSlides, setExpandedSlides] = useState<Set<number>>(() => new Set([blueprint.slides[0]?.id ?? 1]));
@@ -2708,7 +2702,7 @@ function BlueprintEditor({
 
   function updateSlide(index: number, patch: Partial<LessonSlide>) {
     const slides = blueprint.slides.map((slide, slideIndex) => (slideIndex === index ? { ...normalizedSlide(slide), ...patch } : slide));
-    onChange({ ...blueprint, slides });
+    onChange?.({ ...blueprint, slides });
   }
 
   function updateContentBlock(slideIndex: number, blockIndex: number, patch: Partial<ContentBlock>) {
@@ -3236,7 +3230,7 @@ function WorkflowResolution({
     <div className="workflow-resolution" role="status">
       <div>
         <strong>{messages.length ? t("export.blocked") : t("status.nextStep", { stage: stageTitleLabel(nextStage!, t) })}</strong>
-        {messages.slice(0, 2).map((message) => <span key={message}>{message}</span>)}
+        {messages.slice(0, 2).map((message, index) => <span key={`${message}-${index}`}>{message}</span>)}
       </div>
       {canNavigate && <button type="button" className="secondary small-button" onClick={() => onNavigate(nextStage!)}>{t("status.goResolve")}</button>}
     </div>
