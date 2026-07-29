@@ -43,6 +43,20 @@ def validate_agent_output(project_id: str) -> AgentValidation:
     required = [
         "specs/lesson_spec.md",
         "specs/spec_lock.json",
+        "learning/learning_state_plan.json",
+        "learning/evidence_plan.json",
+        "learning/activity_plan.json",
+        "quality/evidence_alignment_report.json",
+        "presentation/presentation_content_plan.json",
+        "presentation/presentation_media_request_plan.json",
+        "presentation/abstract_activity_bindings.json",
+        "presentation/presentation_blueprint.json",
+        "presentation/legacy_component_mapping.json",
+        "presentation/legacy_blueprint_provenance.json",
+        "quality/presentation_content_report.json",
+        "quality/presentation_media_request_report.json",
+        "quality/presentation_readiness_report.json",
+        "presentation/activity_bindings.json",
         "blueprints/lesson_blueprint.json",
         "blueprints/interaction_plan.json",
         "blueprints/media_plan.json",
@@ -100,14 +114,14 @@ Allowed edit targets:
 
 - `specs/lesson_spec.md`
 - `specs/spec_lock.json`
-- `blueprints/lesson_blueprint.json`
-- `blueprints/interaction_plan.json`
-- `blueprints/media_plan.json`
-- `assets/data/asset_manifest.json` only when media references change
+- `learning/learning_state_plan.json`
+- `learning/evidence_plan.json`
+- `learning/activity_plan.json`
 
-`blueprints/lesson_blueprint.json` is a legacy presentation contract. Agents may edit display-safe
-presentation structure, but must not add or redefine learning goals, evidence specs, learning
-activities, learner-state assumptions, teacher-only evidence rules, or quality judgments there.
+`blueprints/lesson_blueprint.json` is a read-only legacy renderer compatibility artifact. It is
+created only by the canonical presentation adapter. Do not edit it, `presentation/presentation_blueprint.json`,
+media plans, rendered HTML, or exports. Revise the State-Evidence artifacts above, then ask
+HanClassStudio to regenerate canonical presentation and compatibility outputs.
 
 After editing, ask HanClassStudio to validate agent output, then render, run the quality gate, and export only if quality allows it.
 """
@@ -123,7 +137,8 @@ def _build_rules_text() -> str:
 - Chinese is always the target language.
 - The scaffolding language supports comprehension only; it must not replace Chinese input or output.
 - Do not bypass the quality gate.
-- Treat `blueprints/lesson_blueprint.json` as presentation-only compatibility output, never pedagogical truth.
+- Treat `blueprints/lesson_blueprint.json` as read-only presentation compatibility output, never pedagogical truth.
+- Never edit or regenerate the legacy Blueprint directly; use the State-Evidence blueprint stage.
 - Do not add learning goals, evidence specs, activity selection policy, or teacher-only notes to learner-facing blueprint data.
 """
 

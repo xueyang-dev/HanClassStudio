@@ -36,11 +36,13 @@ from .models import (
     AssetManifest,
     ArtifactTree,
     AudioProviderSettings,
+    CanonicalPresentationBlueprint,
     EditablePptxExportResponse,
     ImageProviderSettings,
     LLMProviderSettings,
     LessonBlueprint,
     LessonProfile,
+    LegacyBlueprintProvenance,
     MediaReviewAction,
     OCRProviderSettings,
     ProjectState,
@@ -125,11 +127,12 @@ from .provider_hub import (
     test_online_connection,
     stop_comfyui_runtime_package,
 )
-from .pipeline import generate_lesson_blueprint, generate_project_media
-from .pipeline import render_and_check, run_full_pipeline, write_blueprint_artifacts, write_spec_artifacts
+from .pipeline import generate_project_media, production_blueprint_stage_is_current
+from .pipeline import render_and_check, run_blueprint_stage, run_full_pipeline, write_blueprint_artifacts, write_spec_artifacts
 from .pptx_exporter import export_editable_pptx
 from .storage import (
     PROJECTS_DIR,
+    artifact_fingerprint,
     bump_project_revision,
     project_revision,
     clear_stale_state,
@@ -1736,25 +1739,39 @@ def generate_blueprint(project_id: str, expected_revision: int | None = Query(de
     profile = read_model(project_id, "lesson_profile.json", LessonProfile)
     if not source or not profile:
         raise HTTPException(status_code=400, detail="Project needs source material and lesson profile")
-    _assert_llm_provider_supported(read_provider_settings())
-    write_spec_artifacts(project_id, source, profile)
+    settings = read_provider_settings()
+    _assert_llm_provider_supported(settings)
+    _assert_production_llm_migrated(settings)
+    if production_blueprint_stage_is_current(project_id):
+        return get_project_state(project_id)
     try:
-        blueprint, _ = generate_lesson_blueprint(source, profile, read_provider_settings(), project_id=project_id)
-    except CodexBridgeActionRequired as exc:
-        raise _codex_action_required(exc) from exc
+        state = run_blueprint_stage(project_id, settings)
     except ProviderError as exc:
         raise HTTPException(
-            status_code=502,
+            status_code=409,
             detail={
-                "code": "provider_execution_failed",
+                "code": "llm_production_contract_unsupported",
                 "capability": "llm",
-                "provider_id": read_provider_settings().llm.provider,
+                "provider_id": settings.llm.provider,
                 "message": str(exc),
             },
         ) from exc
-    write_blueprint_artifacts(project_id, blueprint)
-    clear_stale_state(project_id, stages={"profile", "design", "presentation"})
-    invalidate_downstream(project_id, "blueprint", "Blueprint changed; media, render, quality, and export are stale.")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    report = read_json(project_id, "quality/presentation_revision_plan.json") or {}
+    if not state.lesson_blueprint or report.get("state") == "blocked":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "presentation_stage_blocked",
+                "message": report.get("message", "Canonical presentation production is blocked."),
+                "blocking_reasons": report.get("blocking_issues", state.gate_summary.blocking_reasons),
+            },
+        )
+    # Blueprint-stage output is current through the canonical presentation and
+    # adapter.  Only renderer-facing downstream work remains stale.
+    clear_stale_state(project_id, stages={"design", "presentation"})
+    invalidate_downstream(project_id, "blueprint", "Canonical presentation changed; media, render, quality, and export are stale.")
     bump_project_revision(project_id)
     return get_project_state(project_id)
 
@@ -1763,12 +1780,14 @@ def generate_blueprint(project_id: str, expected_revision: int | None = Query(de
 def save_blueprint(project_id: str, blueprint: LessonBlueprint, expected_revision: int | None = Query(default=None)) -> ProjectState:
     _assert_project(project_id)
     _assert_expected_revision(project_id, expected_revision)
-    _assert_upstream_current(project_id, blocked_stages={"profile"}, action="save blueprint")
-    write_blueprint_artifacts(project_id, blueprint)
-    clear_stale_state(project_id, stages={"profile", "design", "presentation"})
-    invalidate_downstream(project_id, "blueprint", "Blueprint changed; media, render, quality, and export are stale.")
-    bump_project_revision(project_id)
-    return get_project_state(project_id)
+    raise HTTPException(
+        status_code=409,
+        detail={
+            "code": "legacy_blueprint_read_only",
+            "message": "Legacy LessonBlueprint is a compatibility artifact. Edit the State-Evidence upstream artifacts and regenerate presentation.",
+            "canonical_artifact": "presentation/presentation_blueprint.json",
+        },
+    )
 
 
 @app.post("/api/projects/{project_id}/media", response_model=ProjectState)
@@ -1776,6 +1795,7 @@ def generate_media(project_id: str, force_regenerate: bool = Query(False), expec
     root = _assert_project(project_id)
     _assert_expected_revision(project_id, expected_revision)
     _assert_upstream_current(project_id, blocked_stages={"profile", "design", "presentation"}, action="generate media")
+    _assert_canonical_presentation_current(project_id, action="generate media")
     blueprint = read_model(project_id, "lesson_blueprint.json", LessonBlueprint)
     if not blueprint:
         raise HTTPException(status_code=400, detail="Generate a lesson blueprint first")
@@ -1875,6 +1895,7 @@ def review_media(project_id: str, asset_id: str, action: MediaReviewAction, expe
     root = _assert_project(project_id)
     _assert_expected_revision(project_id, expected_revision)
     _assert_upstream_current(project_id, blocked_stages={"profile", "design", "presentation"}, action="review media")
+    _assert_canonical_presentation_current(project_id, action="review media")
     manifest = read_model(project_id, "asset_manifest.json", AssetManifest)
     if not manifest:
         raise HTTPException(status_code=404, detail="Asset manifest not found")
@@ -1896,6 +1917,7 @@ async def replace_media(
     root = _assert_project(project_id)
     _assert_expected_revision(project_id, expected_revision)
     _assert_upstream_current(project_id, blocked_stages={"profile", "design", "presentation"}, action="replace media")
+    _assert_canonical_presentation_current(project_id, action="replace media")
     manifest = read_model(project_id, "asset_manifest.json", AssetManifest)
     if not manifest:
         raise HTTPException(status_code=404, detail="Asset manifest not found")
@@ -1917,6 +1939,7 @@ def render_project(project_id: str, expected_revision: int | None = Query(defaul
     root = _assert_project(project_id)
     _assert_expected_revision(project_id, expected_revision)
     _assert_upstream_current(project_id, blocked_stages={"profile", "design", "presentation"}, action="render")
+    _assert_canonical_presentation_current(project_id, action="render")
     profile = read_model(project_id, "lesson_profile.json", LessonProfile)
     blueprint = read_model(project_id, "lesson_blueprint.json", LessonBlueprint)
     manifest = read_model(project_id, "asset_manifest.json", AssetManifest)
@@ -1987,9 +2010,11 @@ def run_project_pipeline(project_id: str, expected_revision: int | None = Query(
     root = _assert_project(project_id)
     _assert_expected_revision(project_id, expected_revision)
     try:
-        _assert_llm_provider_supported(read_provider_settings())
-        _assert_media_provider_ready(read_provider_settings())
-        run_full_pipeline(project_id, root, read_provider_settings())
+        settings = read_provider_settings()
+        _assert_llm_provider_supported(settings)
+        _assert_production_llm_migrated(settings)
+        _assert_media_provider_ready(settings)
+        run_full_pipeline(project_id, root, settings)
         gate_paths = (
             "quality/evidence_alignment_report.json",
             "quality/presentation_readiness_report.json",
@@ -2145,6 +2170,14 @@ def _technical_export_reason(project_id: str, state: ProjectState) -> str | None
     """Return a blocker that a force flag is never allowed to bypass."""
     if not state.artifacts.get("lesson_blueprint"):
         return "Blueprint artifact is missing; export cannot proceed"
+    root = PROJECTS_DIR / project_id
+    for path, label in (
+        ("presentation/presentation_blueprint.json", "Canonical presentation blueprint"),
+        ("presentation/legacy_component_mapping.json", "Legacy component mapping"),
+        ("presentation/legacy_blueprint_provenance.json", "Legacy blueprint provenance"),
+    ):
+        if not (root / path).is_file():
+            return f"{label} artifact is missing; export cannot proceed"
     lesson_path = PROJECTS_DIR / project_id / "courseware" / "lesson.html"
     if (reason := _render_artifact_reason(lesson_path)) is not None:
         return f"{reason}; export cannot proceed"
@@ -2196,6 +2229,87 @@ def _assert_upstream_current(project_id: str, *, blocked_stages: set[str], actio
     )
 
 
+def _assert_canonical_presentation_current(project_id: str, *, action: str) -> None:
+    """Guard every renderer-facing route against a legacy-only project state."""
+    required = (
+        "presentation/presentation_blueprint.json",
+        "presentation/presentation_content_plan.json",
+        "presentation/presentation_media_request_plan.json",
+        "presentation/abstract_activity_bindings.json",
+        "presentation/legacy_component_mapping.json",
+        "presentation/legacy_blueprint_provenance.json",
+        "presentation/activity_bindings.json",
+        "presentation/binding_quality_report.json",
+        "quality/presentation_content_report.json",
+        "quality/presentation_media_request_report.json",
+        "quality/presentation_shadow_report.json",
+        "quality/presentation_readiness_report.json",
+    )
+    missing = [path for path in required if read_json(project_id, path) is None]
+    blocked_reports = []
+    for path in (
+        "quality/evidence_alignment_report.json",
+        "quality/presentation_content_report.json",
+        "quality/presentation_media_request_report.json",
+        "quality/presentation_shadow_report.json",
+        "quality/presentation_readiness_report.json",
+        "quality/presentation_revision_plan.json",
+    ):
+        payload = read_json(project_id, path)
+        if isinstance(payload, dict) and payload.get("state") == "blocked":
+            blocked_reports.append(path)
+    consistency_findings = _canonical_consistency_findings(project_id)
+    if not missing and not blocked_reports and not consistency_findings:
+        return
+    reasons = [f"Missing canonical production artifact: {path}" for path in missing]
+    reasons.extend(f"Canonical production gate is blocked: {path}" for path in blocked_reports)
+    reasons.extend(consistency_findings)
+    raise HTTPException(
+        status_code=409,
+        detail={
+            "code": "canonical_presentation_required",
+            "action": action,
+            "blocking_reasons": reasons,
+            "message": "Run the State-Evidence blueprint stage before using renderer-facing actions.",
+        },
+    )
+
+
+def _canonical_consistency_findings(project_id: str) -> list[str]:
+    """Detect hand-edited compatibility output before renderer-facing work."""
+    from .blueprint_compatibility import _fingerprint
+    provenance_payload = read_json(project_id, "presentation/legacy_blueprint_provenance.json")
+    blueprint = read_model(project_id, "lesson_blueprint.json", LessonBlueprint)
+    canonical_payload = read_json(project_id, "presentation/presentation_blueprint.json")
+    if not isinstance(provenance_payload, dict):
+        return ["Legacy blueprint provenance is missing or invalid."]
+    try:
+        provenance = LegacyBlueprintProvenance.model_validate(provenance_payload)
+    except Exception as exc:
+        return [f"Legacy blueprint provenance is invalid: {exc}"]
+    findings: list[str] = []
+    if not isinstance(canonical_payload, dict):
+        findings.append("Canonical presentation blueprint is missing or invalid.")
+    else:
+        try:
+            canonical = CanonicalPresentationBlueprint.model_validate(canonical_payload)
+        except Exception as exc:
+            findings.append(f"Canonical presentation blueprint is invalid: {exc}")
+        else:
+            if provenance.canonical_blueprint_fingerprint and _fingerprint(canonical) != provenance.canonical_blueprint_fingerprint:
+                findings.append("Canonical presentation Blueprint changed after compilation; rerun presentation compilation.")
+    if blueprint is None:
+        findings.append("Legacy compatibility Blueprint is missing or invalid.")
+    if provenance.artifact_role != "legacy_compatibility":
+        findings.append("Legacy blueprint is not marked as a compatibility artifact.")
+    if blueprint is not None and provenance.legacy_blueprint_fingerprint and _fingerprint(blueprint) != provenance.legacy_blueprint_fingerprint:
+        findings.append("Legacy compatibility Blueprint changed after the canonical adapter; rerun presentation compilation.")
+    for path, expected in provenance.upstream_artifact_fingerprints.items():
+        if artifact_fingerprint(project_id, path) != expected:
+            findings.append(f"Upstream artifact changed after canonical compilation: {path}.")
+    return findings
+
+
 def _assert_media_provider_ready(settings: ProviderSettings) -> None:
     selected = {"image": settings.image.provider, "tts": settings.audio.provider}
     catalog = provider_capability_catalog(settings)
@@ -2240,6 +2354,24 @@ def _assert_llm_provider_supported(settings: ProviderSettings) -> None:
                 "message": reason,
             },
         )
+
+
+def _assert_production_llm_migrated(settings: ProviderSettings) -> None:
+    """Prevent an unmigrated complete-Slides provider from becoming fallback truth."""
+    if settings.llm.provider == "deterministic":
+        return
+    raise HTTPException(
+        status_code=409,
+        detail={
+            "code": "llm_production_contract_unsupported",
+            "capability": "llm",
+            "provider_id": settings.llm.provider,
+            "message": (
+                "This LLM provider still implements the legacy complete LessonBlueprint contract. "
+                "It is not available for State-Evidence production until it generates upstream analysis artifacts."
+            ),
+        },
+    )
 
 
 def _binding_gate_blocked(project_id: str) -> bool:
