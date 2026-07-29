@@ -44,7 +44,7 @@ def _provider_definitions() -> list[dict[str, Any]]:
     return [
         {
             "capability": "llm", "provider_id": "deterministic", "display_name": "Deterministic offline",
-            "category": "local", "description": "Offline-safe deterministic Blueprint generator",
+            "category": "local", "description": "Offline-safe State-Evidence production compiler",
             "fields": [], "operations": ["blueprint"],
             "repository_url": hcs_repository, "code_license_name": "MIT", "code_license_url": hcs_license,
         },
@@ -54,7 +54,9 @@ def _provider_definitions() -> list[dict[str, Any]]:
             "fields": [_field("base_url", "Base URL", "url", required=True, placeholder="https://api.openai.com/v1"),
                        _field("api_key", "API key", "password", required=True),
                        _field("model", "Model", required=True)],
-            "operations": ["blueprint", "illustration"],
+            "operations": ["legacy_diagnostic_blueprint", "illustration"],
+            "production_ready": False,
+            "production_unavailable_reason": "Legacy complete-Slides provider is not migrated to the State-Evidence production contract.",
             "official_homepage_url": "https://openai.com/api/", "api_docs_url": openai_docs,
             "api_signup_url": openai_signup, "terms_url": openai_terms, "privacy_url": openai_privacy,
         },
@@ -63,7 +65,9 @@ def _provider_definitions() -> list[dict[str, Any]]:
             "category": "local", "description": "Local Ollama chat endpoint",
             "fields": [_field("base_url", "Base URL", "url", placeholder="http://127.0.0.1:11434"),
                        _field("model", "Model", required=True)],
-            "operations": ["blueprint", "illustration"],
+            "operations": ["legacy_diagnostic_blueprint", "illustration"],
+            "production_ready": False,
+            "production_unavailable_reason": "Legacy complete-Slides provider is not migrated to the State-Evidence production contract.",
             "repository_url": "https://github.com/ollama/ollama", "code_license_name": "MIT",
             "code_license_url": "https://github.com/ollama/ollama/blob/main/LICENSE",
         },
@@ -72,7 +76,9 @@ def _provider_definitions() -> list[dict[str, Any]]:
             "category": "local", "description": "Local OpenAI-compatible endpoint",
             "fields": [_field("base_url", "Base URL", "url", placeholder="http://127.0.0.1:1234/v1"),
                        _field("model", "Model", required=True)],
-            "operations": ["blueprint", "illustration"],
+            "operations": ["legacy_diagnostic_blueprint", "illustration"],
+            "production_ready": False,
+            "production_unavailable_reason": "Legacy complete-Slides provider is not migrated to the State-Evidence production contract.",
             "official_homepage_url": "https://lmstudio.ai/", "terms_url": "https://lmstudio.ai/app-terms",
             "privacy_url": "https://lmstudio.ai/app-privacy",
         },
@@ -82,14 +88,18 @@ def _provider_definitions() -> list[dict[str, Any]]:
             "fields": [_field("base_url", "Base URL", "url", required=True),
                        _field("api_key", "API key", "password", required=True),
                        _field("model", "Model", required=True)],
-            "operations": ["blueprint", "illustration"],
+            "operations": ["legacy_diagnostic_blueprint", "illustration"],
+            "production_ready": False,
+            "production_unavailable_reason": "Legacy complete-Slides provider is not migrated to the State-Evidence production contract.",
         },
         {
             "capability": "llm", "provider_id": "codex_chatgpt", "display_name": "Codex ChatGPT Bridge",
             "category": "local", "description": "Audited asynchronous handoff to a live Codex agent session",
             "fields": [_field("api_key", "Bridge token", "password", required=True),
                        _field("model", "Model label", placeholder="codex-chatgpt")],
-            "operations": ["blueprint", "illustration"],
+            "operations": ["legacy_diagnostic_blueprint", "illustration"],
+            "production_ready": False,
+            "production_unavailable_reason": "Legacy complete-Slides provider is not migrated to the State-Evidence production contract.",
             "repository_url": hcs_repository, "code_license_name": "MIT", "code_license_url": hcs_license,
         },
         {
@@ -246,7 +256,10 @@ def provider_capability_catalog(settings: ProviderSettings) -> list[ProviderCapa
             capability=item["capability"], provider_id=item["provider_id"], display_name=item["display_name"],
             category=item["category"], description=item["description"], implemented=implemented,
             configurable=item.get("configurable", implemented), configured=configured, available=available,
-            experimental=item.get("experimental", False), unavailable_reason=reason,
+            experimental=item.get("experimental", False),
+            production_ready=item.get("production_ready", True),
+            production_unavailable_reason=item.get("production_unavailable_reason"),
+            unavailable_reason=reason,
             official_homepage_url=item.get("official_homepage_url"),
             api_signup_url=item.get("api_signup_url"), api_docs_url=item.get("api_docs_url"),
             repository_url=item.get("repository_url"), model_card_url=item.get("model_card_url"),
@@ -354,12 +367,13 @@ def provider_capability_catalog(settings: ProviderSettings) -> list[ProviderCapa
     return result
 
 
-def generate_blueprint_with_llm(
+def generate_legacy_diagnostic_blueprint_with_llm(
     source: SourceMaterial,
     profile: LessonProfile,
     settings: LLMProviderSettings,
     project_id: str | None = None,
 ) -> LessonBlueprint | None:
+    """Legacy/diagnostic provider seam; never used by production presentation."""
     if not _llm_enabled(settings):
         return None
 
@@ -367,11 +381,11 @@ def generate_blueprint_with_llm(
         {
             "role": "system",
             "content": (
-                "You design interactive HTML courseware for international Chinese teachers. "
-                "Return only valid JSON matching the requested schema."
+                "You provide a legacy diagnostic LessonBlueprint fixture for regression comparison. "
+                "This output is not an authoritative production presentation. Return only valid JSON."
             ),
         },
-        {"role": "user", "content": _blueprint_prompt(source, profile)},
+        {"role": "user", "content": _legacy_diagnostic_blueprint_prompt(source, profile)},
     ]
     if settings.provider == "codex_chatgpt":
         if not project_id:
@@ -398,6 +412,16 @@ def generate_blueprint_with_llm(
     if not blueprint.slides:
         raise ProviderError("LLM returned an empty lesson blueprint")
     return _normalize_blueprint(blueprint, profile)
+
+
+def generate_blueprint_with_llm(
+    source: SourceMaterial,
+    profile: LessonProfile,
+    settings: LLMProviderSettings,
+    project_id: str | None = None,
+) -> LessonBlueprint | None:
+    """Compatibility alias for explicit legacy diagnostic callers."""
+    return generate_legacy_diagnostic_blueprint_with_llm(source, profile, settings, project_id)
 
 
 def generate_openai_image(settings: ImageProviderSettings, prompt: str) -> bytes | None:
@@ -480,9 +504,10 @@ def _chat_completion(settings: LLMProviderSettings, messages: list[dict[str, str
     return content
 
 
-def _blueprint_prompt(source: SourceMaterial, profile: LessonProfile) -> str:
+def _legacy_diagnostic_blueprint_prompt(source: SourceMaterial, profile: LessonProfile) -> str:
     return f"""
-Create a complete LessonBlueprint JSON object for HanClassStudio.
+Create a complete legacy LessonBlueprint JSON object for HanClassStudio diagnostic comparison.
+This output must not be used as production teaching or presentation authority.
 
 Required JSON shape:
 {{
@@ -534,6 +559,11 @@ Source material excerpt:
 """.strip()
 
 
+def _blueprint_prompt(source: SourceMaterial, profile: LessonProfile) -> str:
+    """Compatibility alias for legacy prompt fixtures."""
+    return _legacy_diagnostic_blueprint_prompt(source, profile)
+
+
 def _source_excerpt(source: SourceMaterial, limit: int = 7000) -> str:
     chunks: list[str] = [f"File: {source.original_filename}", f"Type: {source.source_type}"]
     for page in source.pages:
@@ -548,6 +578,9 @@ def _source_excerpt(source: SourceMaterial, limit: int = 7000) -> str:
 
 
 def _normalize_blueprint(blueprint: LessonBlueprint, profile: LessonProfile) -> LessonBlueprint:
+    blueprint.artifact_role = "legacy_diagnostic"
+    blueprint.canonical_source_artifact = ""
+    blueprint.provenance_artifact = ""
     blueprint.lesson_title = blueprint.lesson_title.strip() or profile.lesson_title
     for index, slide in enumerate(blueprint.slides, start=1):
         slide.id = index
