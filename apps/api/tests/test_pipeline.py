@@ -32,6 +32,7 @@ from hcs_api.pipeline import (
     generate_lesson_blueprint,
     generate_project_media,
     render_and_check,
+    run_blueprint_stage,
     write_blueprint_artifacts,
     write_presentation_bindings,
     write_spec_artifacts,
@@ -66,11 +67,13 @@ def test_pptx_to_offline_zip(tmp_path: Path, monkeypatch) -> None:
     project_root = ensure_project(project_id)
     source = parse_pptx(pptx_path, project_root, "lesson.pptx")
     profile = infer_profile(source)
-    blueprint = build_blueprint(source, profile)
     write_model(project_id, "source_material.json", source)
     write_model(project_id, "lesson_profile.json", profile)
-    write_spec_artifacts(project_id, source, profile)
-    write_blueprint_artifacts(project_id, blueprint)
+    run_blueprint_stage(project_id, ProviderSettings())
+    blueprint = __import__("hcs_api.storage", fromlist=["read_model"]).read_model(
+        project_id, "lesson_blueprint.json", LessonBlueprint,
+    )
+    assert blueprint is not None
     manifest = generate_placeholder_media(project_root, blueprint)
     write_model(project_id, "asset_manifest.json", manifest)
     write_json(project_id, "assets/data/attribution.json", {"schema": "hanclassstudio.attribution.v1", "items": []})
@@ -115,7 +118,9 @@ def test_pptx_to_offline_zip(tmp_path: Path, monkeypatch) -> None:
     assert "assets/data/quality_report.json" in names
     assert "assets/data/attribution.json" in names
     assert "quality_summary.md" in names
-    assert any(name.startswith("assets/images/") for name in names)
+    # The canonical compiler currently plans audio from evidence; source
+    # images remain a separate media-planning migration and are not fabricated
+    # by the adapter.
     assert any(name.startswith("assets/audio/") for name in names)
     assert export_manifest["forced"] is False
 
@@ -295,6 +300,7 @@ def test_llm_blueprint_provider_can_drive_pipeline(tmp_path: Path, monkeypatch) 
 
     assert project_root.exists()
     assert blueprint.lesson_title == "LLM 生成的中文课"
+    assert blueprint.artifact_role == "legacy_diagnostic"
     assert blueprint.slides[0].id == 1
     assert blueprint.slides[0].title == "LLM 封面"
 
