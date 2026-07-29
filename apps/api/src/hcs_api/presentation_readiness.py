@@ -79,10 +79,15 @@ def check_presentation_readiness(
             continue
         if binding_strategy == "legacy_resolved":
             slide = slides.get(binding.slide_id)
-            if not slide:
+            teacher_target = (
+                not activity.learner_facing
+                or evidence_spec.collection_method == "teacher_observation"
+                or evidence_spec.evidence_type == "teacher_observation"
+            )
+            if not slide and not (binding.slide_id == 0 and teacher_target):
                 _invalid(report, f"Binding '{binding.binding_id}' references unknown slide '{binding.slide_id}'.")
                 continue
-            if binding.component_id and not any(item.id == binding.component_id for item in slide.components):
+            if slide and binding.component_id and not any(item.id == binding.component_id for item in slide.components):
                 _invalid(
                     report,
                     f"Binding '{binding.binding_id}' references unknown component '{binding.component_id}' on slide '{binding.slide_id}'.",

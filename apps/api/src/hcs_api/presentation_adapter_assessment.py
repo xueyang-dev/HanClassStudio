@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from .blueprint_compatibility import adapt_canonical_presentation_blueprint
+from .blueprint_compatibility import adapt_canonical_presentation_blueprint, build_legacy_component_mapping
 from .components import load_component_registry
 from .presentation_content import content_item_is_complete
 from .models import (
@@ -74,8 +74,9 @@ def run_presentation_adapter_assessment(
         _increment(report, capability.mapping_quality, count)
         _assess_capability(report, capability, canonical, content_plan)
 
-    _check_trace_coverage(report, canonical, adapted)
-    _check_teacher_safety(report, canonical, adapted)
+    mapping = build_legacy_component_mapping(canonical, adapted, content_plan)
+    _check_trace_coverage(report, canonical, adapted, mapping)
+    _check_teacher_safety(report, canonical, adapted, mapping)
     _warn(report, "Visual parity is not checked by this render-input capability assessment.")
     report.notes.extend([
         "Assessment uses registry-required field checks only; component quality rules are not a centralized schema.",
@@ -228,6 +229,7 @@ def _check_trace_coverage(
     report: PresentationAdapterAssessmentReport,
     canonical: CanonicalPresentationBlueprint,
     adapted: LessonBlueprint,
+    mapping=None,
 ) -> None:
     expected = {
         unit.presentation_unit_id
@@ -235,12 +237,18 @@ def _check_trace_coverage(
         if unit.render_ready and "learner_interaction" in unit.learner_channel
     }
     traces = {
-        trace.get("presentation_unit_id")
-        for slide in adapted.slides
-        for component in slide.components
-        for trace in [component.data.get("_shadow_trace")]
-        if isinstance(trace, dict)
+        item.presentation_unit_id
+        for item in (mapping.mappings if mapping else [])
+        if item.learner_visible and item.legacy_component_id
     }
+    if not traces:
+        traces = {
+            trace.get("presentation_unit_id")
+            for slide in adapted.slides
+            for component in slide.components
+            for trace in [component.data.get("_shadow_trace")]
+            if isinstance(trace, dict)
+        }
     report.trace_coverage = len(expected & traces) / len(expected) if expected else 1.0
     for unit_id in sorted(expected - traces):
         _block(report, f"Interactive unit '{unit_id}' loses trace metadata in the adapted legacy input.")
@@ -250,6 +258,7 @@ def _check_teacher_safety(
     report: PresentationAdapterAssessmentReport,
     canonical: CanonicalPresentationBlueprint,
     adapted: LessonBlueprint,
+    mapping=None,
 ) -> None:
     teacher_units = {
         unit.presentation_unit_id
@@ -262,6 +271,11 @@ def _check_teacher_safety(
     for marker in TEACHER_TEXT_MARKERS:
         if marker in serialized:
             report.teacher_channel_findings.append(f"Adapted learner output contains teacher-only marker '{marker}'.")
+    for item in (mapping.mappings if mapping else []):
+        if item.presentation_unit_id in teacher_units and item.learner_visible:
+            report.teacher_channel_findings.append(
+                f"Teacher-only unit '{item.presentation_unit_id}' is mapped to a learner-facing component."
+            )
     for slide in adapted.slides:
         for component in slide.components:
             trace = component.data.get("_shadow_trace")

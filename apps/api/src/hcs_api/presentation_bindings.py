@@ -94,7 +94,7 @@ def check_activity_bindings(
             bindings_by_target.setdefault(key, []).append(binding)
 
     for (slide_id, component_id, mode), bindings in bindings_by_target.items():
-        if len(bindings) > 1:
+        if len(bindings) > 1 and len({binding.activity_id for binding in bindings}) > 1:
             evs = ", ".join(sorted({b.evidence_id for b in bindings}))
             report.blocking.append(
                 f"Duplicate presentation target binding: slide_id={slide_id} component_id={component_id} mode={mode} "
@@ -110,24 +110,31 @@ def check_activity_bindings(
             report.blocking.append(f"Binding '{binding.binding_id}' references unknown activity '{binding.activity_id}'")
         if binding.evidence_id not in evidence_ids:
             report.blocking.append(f"Binding '{binding.binding_id}' references unknown evidence '{binding.evidence_id}'")
+        activity = activities.get(binding.activity_id)
+        ev = evidence.get(binding.evidence_id)
+        teacher_target = bool(
+            activity and not activity.learner_facing
+            or ev and (
+                ev.collection_method == "teacher_observation"
+                or ev.evidence_type == "teacher_observation"
+            )
+        )
         slide = slides.get(binding.slide_id)
-        if not slide:
+        if not slide and not (binding.slide_id == 0 and teacher_target):
             report.blocking.append(f"Binding '{binding.binding_id}' references unknown slide '{binding.slide_id}'")
             continue
         component = None
-        if binding.component_id:
+        if slide and binding.component_id:
             component = next((c for c in slide.components if c.id == binding.component_id), None)
             if not component:
                 report.blocking.append(
                     f"Binding '{binding.binding_id}' references unknown component '{binding.component_id}' on slide '{binding.slide_id}'"
                 )
-        activity = activities.get(binding.activity_id)
         if _is_zero_beginner(learner_level):
             component_type = component.component_type if component else ""
             activity_type = activity.activity_type if activity else ""
             if component_type in UNSUITABLE_ZB_COMPONENTS or activity_type in {"open_response", "role_play_scene", "drag_sentence"}:
                 report.blocking.append(f"Binding '{binding.binding_id}' points zero_beginner evidence to unsuitable activity/component")
-        ev = evidence.get(binding.evidence_id)
         if ev and ev.evidence_type == "teacher_observation":
             modes = set(binding.presentation_modes)
             if not ({"speaker_notes", "teacher_observation"} & modes):

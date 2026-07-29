@@ -28,7 +28,7 @@ def render_lesson(
     is_classroom = render_mode == "classroom"
     filename = output_filename or ("lesson_classroom.html" if is_classroom else "lesson.html")
     body_class = ' class="v2-internal"' if filename == "lesson_v2_internal.html" else ""
-    data_blob = _build_lesson_data_blob(profile, blueprint, report, is_classroom, activity_bindings)
+    data_blob = _build_lesson_data_blob(profile, blueprint, report, is_classroom, activity_bindings, render_mode)
     title_label = escape(profile.scaffolding_language) if not is_classroom else "辅助语言"
     html = f"""<!doctype html>
 <html lang="zh-Hans">
@@ -111,14 +111,27 @@ def _build_lesson_data_blob(
     report: QualityReport,
     is_classroom: bool,
     activity_bindings: PresentationBindingPlan | None = None,
+    render_mode: str = "debug",
 ) -> str:
     if not is_classroom:
+        blueprint_payload = blueprint.model_dump(mode="json")
+        if render_mode != "diagnostic":
+            blueprint_payload.pop("artifact_role", None)
+            blueprint_payload.pop("canonical_source_artifact", None)
+            blueprint_payload.pop("provenance_artifact", None)
+            for slide in blueprint_payload.get("slides", []):
+                for component in slide.get("components", []):
+                    data = component.get("data")
+                    if isinstance(data, dict):
+                        for key in (
+                            "_shadow_trace", "presentation_unit_id", "content_item_id",
+                            "binding_id", "activity_id", "evidence_id", "evidence_ids",
+                        ):
+                            data.pop(key, None)
         return json.dumps(
-            {"profile": profile.model_dump(mode="json"), "blueprint": blueprint.model_dump(mode="json"), "quality": report.model_dump(mode="json")},
+            {"profile": profile.model_dump(mode="json"), "blueprint": blueprint_payload, "quality": report.model_dump(mode="json")},
             ensure_ascii=False,
         ).replace("</", "<\\/")
-
-    binding_lookup = _binding_lookup(activity_bindings)
 
     # Classroom: redact debug info
     safe_profile = {"lesson_title": profile.lesson_title, "scaffolding_language": profile.scaffolding_language}
@@ -132,7 +145,15 @@ def _build_lesson_data_blob(
             })
         safe_comps = []
         for c in s.components:
-            data = {k: v for k, v in c.data.items() if k not in ("image_prompt",)}
+            internal_trace_keys = {
+                "_shadow_trace", "presentation_unit_id", "content_item_id",
+                "binding_id", "activity_id", "evidence_id", "evidence_ids",
+            }
+            data = {
+                k: v for k, v in c.data.items()
+                if k not in ("image_prompt", *internal_trace_keys)
+                or render_mode == "diagnostic"
+            }
             # Clean provider_required hints
             for key in list(data.keys()):
                 if isinstance(data[key], str) and PROVIDER_REQUIRED.search(data[key]):
@@ -144,11 +165,6 @@ def _build_lesson_data_blob(
                     data[key] = _clean_arabic_from_zh(data[key])
                 elif key in data and isinstance(data[key], list):
                     data[key] = [_clean_arabic_from_zh(str(item)) for item in data[key]]
-            binding = binding_lookup.get((s.id, c.id)) or binding_lookup.get((s.id, ""))
-            if binding:
-                data["evidence_id"] = binding.evidence_id
-                data["activity_id"] = binding.activity_id
-                data["binding_id"] = binding.binding_id
             safe_comps.append({"component_type": c.component_type, "title": c.title, "data": data})
         safe_slides.append({
             "id": s.id,
@@ -242,7 +258,9 @@ def _render_component(component, audio_by_id: dict[str, str], render_mode: str =
     data = component.data
     title = escape(component.title)
     is_classroom = render_mode == "classroom"
-    trace_attrs = _shadow_trace_attrs(data)
+    # Trace is a diagnostic-only concern.  Production classroom/debug output
+    # remains learner-safe; the internal v2 review opts into a separate mode.
+    trace_attrs = _shadow_trace_attrs(data) if render_mode == "diagnostic" else ""
 
     def _scaffold_text(text: str) -> str:
         if is_classroom and PROVIDER_REQUIRED.search(text):
@@ -332,7 +350,7 @@ def _render_component(component, audio_by_id: dict[str, str], render_mode: str =
 
 
 def _shadow_trace_attrs(data: dict) -> str:
-    """Expose only existing v2 trace IDs as inert DOM metadata for diagnostics."""
+    """Expose existing v2 trace IDs only for the explicit diagnostic renderer."""
     trace = data.get("_shadow_trace")
     if not isinstance(trace, dict):
         return ""
