@@ -132,6 +132,32 @@ EXPECTED_ARTIFACTS = {
     "agent": ["agent/AGENT_TASK.md", "agent/AGENT_RULES.md"],
 }
 
+CORE_RELEASE_QUALITY_REPORTS = (
+    ("Evidence alignment", "quality/evidence_alignment_report.json"),
+    ("Presentation readiness", "quality/presentation_readiness_report.json"),
+    ("Presentation binding", "presentation/binding_quality_report.json"),
+    ("Quality", "quality/quality_report.json"),
+)
+
+# Existing reports outside this list are diagnostics. They may explain a
+# release, but they do not silently become release authority. Every report in
+# this list is production-owned: if present and blocked, no ZIP or PPTX may be
+# emitted, including requests carrying the legacy ``force=true`` parameter.
+OPTIONAL_RELEASE_QUALITY_REPORTS = (
+    ("Presentation content", "quality/presentation_content_report.json"),
+    ("Presentation media requests", "quality/presentation_media_request_report.json"),
+    ("Canonical presentation", "quality/presentation_shadow_report.json"),
+    ("Production presentation eligibility", "quality/production_presentation_eligibility_report.json"),
+    ("Presentation asset reconciliation", "quality/presentation_asset_reconciliation_report.json"),
+    ("Presentation revision", "quality/presentation_revision_plan.json"),
+    ("Kernel revision", "quality/kernel_revision_plan.json"),
+    ("Classroom quality", "quality/classroom_quality_report.json"),
+    ("Comprehensibility", "quality/comprehensibility_report.json"),
+    ("Off-level content", "quality/off_level_report.json"),
+    ("Presentation realization", "quality/realization_report.json"),
+    ("Courseware review", "quality/courseware_review_report.json"),
+)
+
 
 def ensure_runtime() -> None:
     PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -627,6 +653,51 @@ def _gate_status(project_id: str, relative_path: str) -> GateStatus:
     )
 
 
+def release_quality_gate_blockers(
+    project_id: str,
+    *,
+    required_reports: tuple[tuple[str, str], ...] = (),
+    include_core: bool = True,
+) -> list[str]:
+    """Return one authoritative set of non-bypassable release blockers."""
+    required_paths = {path for _label, path in required_reports}
+    reports = (
+        (*CORE_RELEASE_QUALITY_REPORTS, *OPTIONAL_RELEASE_QUALITY_REPORTS)
+        if include_core
+        else OPTIONAL_RELEASE_QUALITY_REPORTS
+    )
+    blockers: list[str] = []
+    for label, relative_path in reports:
+        payload = read_json(project_id, relative_path)
+        if not isinstance(payload, dict):
+            if relative_path in required_paths:
+                blockers.append(f"{label} gate is missing")
+            continue
+        state = str(payload.get("state", "not_run")).lower()
+        if state in {"pass", "passed", "warning"}:
+            continue
+        details = payload.get("blocking_reasons", payload.get("blocking", []))
+        if isinstance(details, list) and details:
+            blockers.extend(f"{label}: {detail}" for detail in details)
+        else:
+            blockers.append(f"{label} gate is {state}")
+    return list(dict.fromkeys(blockers))
+
+
+def assert_release_quality_gate(
+    project_id: str,
+    *,
+    required_reports: tuple[tuple[str, str], ...] = CORE_RELEASE_QUALITY_REPORTS,
+) -> None:
+    """Stop every release surface when a production quality report blocks."""
+    blockers = release_quality_gate_blockers(
+        project_id,
+        required_reports=required_reports,
+    )
+    if blockers:
+        raise PermissionError("Release quality gate is blocked: " + "; ".join(blockers))
+
+
 def _gate_summary(
     project_id: str,
     *,
@@ -652,16 +723,8 @@ def _gate_summary(
     technical_blockers: list[str] = []
     root = project_dir(project_id)
     lesson_path = root / "courseware" / "lesson.html"
-    production_blocked_reports = []
-    for path, label in (
-        ("quality/production_presentation_eligibility_report.json", "Production presentation eligibility"),
-        ("quality/presentation_asset_reconciliation_report.json", "Presentation asset reconciliation"),
-        ("quality/presentation_revision_plan.json", "Presentation revision"),
-    ):
-        payload = read_json(project_id, path)
-        if isinstance(payload, dict) and payload.get("state") == "blocked":
-            production_blocked_reports.append(label)
-            technical_blockers.append(f"{label} gate is blocked")
+    release_blockers = release_quality_gate_blockers(project_id, include_core=False)
+    technical_blockers.extend(release_blockers)
     if blueprint is None:
         technical_blockers.append("Legacy compatibility blueprint artifact is missing")
     for path, label in (
@@ -696,16 +759,14 @@ def _gate_summary(
         overall_state = "blocked"
     elif any(state == "running" for state in states):
         overall_state = "running"
+    elif release_blockers:
+        overall_state = "blocked"
     elif any(state == "warning" for state in states):
         overall_state = "warning"
-    elif production_blocked_reports:
-        overall_state = "blocked"
     elif all(state == "not_run" for state in states):
         overall_state = "not_run"
     elif any(state == "not_run" for state in states):
         overall_state = "not_run"
-    elif technical_blockers:
-        overall_state = "blocked"
     elif all(state in {"passed", "warning"} for state in states):
         overall_state = "passed"
     else:
@@ -714,17 +775,10 @@ def _gate_summary(
     blocking_reasons.extend(technical_blockers)
     warnings = [warning for gate in gates for warning in gate.warnings]
     blocked_or_stale = any(gate.state in {"blocked", "failed", "stale", "not_run", "running"} or gate.stale for gate in gates)
-    all_gates_run = all(gate.state in {"passed", "warning", "blocked"} for gate in gates)
     gates_passed = all(gate.state in {"passed", "warning"} for gate in gates)
     technical_ready = not technical_blockers
     export_allowed = bool(technical_ready and gates_passed and not stale and not blocked_or_stale)
-    force_export_allowed = bool(
-        technical_ready
-        and all_gates_run
-        and not stale
-        and not any(gate.state in {"failed", "stale", "running"} or gate.stale for gate in gates)
-        and any(gate.state in {"blocked", "warning"} for gate in gates)
-    )
+    force_export_allowed = False
     return GateSummary(
         evidence_alignment=evidence,
         presentation_readiness=readiness,
@@ -960,18 +1014,10 @@ def _artifact_type(relative: Path, path: Path) -> str:
 
 def zip_output(project_id: str, force: bool = False, classroom: bool = False) -> Path:
     root = ensure_project(project_id)
-    if force:
-        _assert_export_technical_artifacts(project_id, root)
-        _assert_export_gate_inputs(project_id, force=True)
+    _assert_export_gate_inputs(project_id)
+    _assert_export_technical_artifacts(project_id, root)
     alignment_report = read_json(project_id, "quality/evidence_alignment_report.json") or {}
-    if isinstance(alignment_report, dict) and alignment_report.get("state") == "blocked" and not force:
-        raise PermissionError("Evidence alignment gate is blocked; pass force=true to export anyway")
     readiness_report = read_json(project_id, "quality/presentation_readiness_report.json") or {}
-    if isinstance(readiness_report, dict) and readiness_report.get("state") == "blocked" and not force:
-        raise PermissionError("Presentation readiness gate is blocked; pass force=true to export anyway")
-    if not force:
-        _assert_export_gate_inputs(project_id, force=False)
-        _assert_export_technical_artifacts(project_id, root)
     blueprint = read_model(project_id, "lesson_blueprint.json", LessonBlueprint)
     lesson_path = root / "courseware" / "lesson.html"
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
@@ -1107,20 +1153,5 @@ def _is_production_compatibility_blueprint(blueprint: LessonBlueprint) -> bool:
     )
 
 
-def _assert_export_gate_inputs(project_id: str, *, force: bool) -> None:
-    gates = (
-        ("Evidence alignment", "quality/evidence_alignment_report.json"),
-        ("Presentation readiness", "quality/presentation_readiness_report.json"),
-        ("Presentation binding", "presentation/binding_quality_report.json"),
-        ("Quality", "quality/quality_report.json"),
-    )
-    allowed = {"pass", "passed", "warning", "blocked"}
-    for label, relative_path in gates:
-        payload = read_json(project_id, relative_path)
-        state = str(payload.get("state", "not_run")).lower() if isinstance(payload, dict) else "not_run"
-        if state not in allowed or (state == "blocked" and not force):
-            if state == "blocked" and not force:
-                raise PermissionError(f"{label} gate is blocked; pass force=true to export anyway")
-            if force:
-                raise PermissionError(f"{label} gate is {state}; force export is unavailable")
-            raise PermissionError(f"{label} gate is {state}; run the gate before export")
+def _assert_export_gate_inputs(project_id: str) -> None:
+    assert_release_quality_gate(project_id)

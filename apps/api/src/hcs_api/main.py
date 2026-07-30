@@ -2111,7 +2111,7 @@ def force_export_project(project_id: str, force: bool = Query(default=False)) ->
         raise HTTPException(status_code=409, detail=_export_technical_detail(state, technical_reason))
     if not force and not state.gate_summary.export_allowed:
         raise HTTPException(status_code=409, detail=_export_gate_detail(state, forced=False))
-    if force and not state.gate_summary.force_export_allowed:
+    if force and not state.gate_summary.export_allowed:
         raise HTTPException(status_code=409, detail=_export_gate_detail(state, forced=True))
     try:
         export_path = zip_output(project_id, force=force)
@@ -2133,7 +2133,7 @@ def export_project_editable_pptx(project_id: str, force: bool = Query(default=Fa
         raise HTTPException(status_code=409, detail=_export_technical_detail(current_state, technical_reason))
     if not force and not current_state.gate_summary.export_allowed:
         raise HTTPException(status_code=409, detail=_export_gate_detail(current_state, forced=False))
-    if force and not current_state.gate_summary.force_export_allowed:
+    if force and not current_state.gate_summary.export_allowed:
         raise HTTPException(status_code=409, detail=_export_gate_detail(current_state, forced=True))
     try:
         export_path = export_editable_pptx(project_id, force=force, export_mode=export_mode)
@@ -2172,7 +2172,10 @@ def _export_gate_detail(state: ProjectState, *, forced: bool, message: str | Non
         reasons.append("Export prerequisites are not satisfied")
     return {
         "code": "export_gate_blocked",
-        "message": message or ("Forced export is unavailable" if forced else "Export is blocked by the project gates"),
+        "message": message or (
+            "The force parameter cannot bypass the release quality gate"
+            if forced else "Export is blocked by the project gates"
+        ),
         "blocking_reasons": reasons,
         "warnings": summary.warnings,
         "gate_summary": summary.model_dump(mode="json"),

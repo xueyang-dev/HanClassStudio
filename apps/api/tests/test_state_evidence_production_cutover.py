@@ -27,6 +27,7 @@ from hcs_api.models import (
     LearningActivity,
     LearningGoal,
     LearningStatePlan,
+    LanguageItem,
     LessonProfile,
     ProviderSettings,
     QualityReport,
@@ -35,6 +36,7 @@ from hcs_api.models import (
     TextBlock,
 )
 from hcs_api.presentation_blueprint import compile_canonical_presentation
+from hcs_api.presentation_content import attach_content_references, build_presentation_content_plan
 from hcs_api.renderer import render_lesson
 
 
@@ -118,6 +120,30 @@ def test_full_pipeline_uses_canonical_production_and_never_direct_source_to_slid
     assert not pipeline.production_blueprint_stage_is_current(project_id)
 
 
+def test_full_pipeline_honors_optional_release_quality_blockers(tmp_path, monkeypatch) -> None:
+    _configure_runtime(tmp_path, monkeypatch)
+    project_id = "blocked-optional-full-pipeline"
+    root = _seed_project(project_id)
+    render_and_check = pipeline.render_and_check
+
+    def render_with_blocked_review(*args, **kwargs):
+        report = render_and_check(*args, **kwargs)
+        storage.write_json(
+            project_id,
+            "quality/courseware_review_report.json",
+            {"state": "blocked", "blocking": ["teacher-channel review failed"]},
+        )
+        return report
+
+    monkeypatch.setattr(pipeline, "render_and_check", render_with_blocked_review)
+
+    state = pipeline.run_full_pipeline(project_id, root, ProviderSettings())
+
+    assert state.gate_summary.overall_state == "blocked"
+    assert "teacher-channel review failed" in " ".join(state.gate_summary.blocking_reasons)
+    assert storage.latest_export_path(project_id) is None
+
+
 def test_alignment_blocked_stops_legacy_media_render_and_export(tmp_path, monkeypatch) -> None:
     _configure_runtime(tmp_path, monkeypatch)
     project_id = "blocked-alignment-cutover"
@@ -169,12 +195,25 @@ def test_adapter_provenance_is_deterministic_and_student_payload_is_trace_free(t
     evidence_plan = EvidencePlan(evidence_specs=[evidence])
     activity_plan = ActivityPlan(activities=[activity])
     alignment = check_evidence_alignment(state, evidence_plan, activity_plan)
-    _, canonical, _ = compile_canonical_presentation(state, evidence_plan, activity_plan, alignment)
+    bindings, canonical, _ = compile_canonical_presentation(state, evidence_plan, activity_plan, alignment)
     assert canonical is not None
+    content, content_report = build_presentation_content_plan(
+        state,
+        evidence_plan,
+        activity_plan,
+        bindings,
+        canonical,
+        [
+            LanguageItem(id="lang_nihao", target_form="你好", scaffold_meaning="hello"),
+            LanguageItem(id="lang_ninhao", target_form="您好", scaffold_meaning="hello (polite)"),
+        ],
+    )
+    assert content_report.state != "blocked"
+    canonical = attach_content_references(canonical, content)
 
-    production_legacy = adapt_canonical_presentation_blueprint(canonical)
-    repeated_legacy = adapt_canonical_presentation_blueprint(canonical)
-    mapping = build_legacy_component_mapping(canonical, production_legacy)
+    production_legacy = adapt_canonical_presentation_blueprint(canonical, content)
+    repeated_legacy = adapt_canonical_presentation_blueprint(canonical, content)
+    mapping = build_legacy_component_mapping(canonical, production_legacy, content)
     provenance = build_legacy_blueprint_provenance(canonical, production_legacy, mapping)
 
     assert production_legacy.model_dump(mode="json") == repeated_legacy.model_dump(mode="json")
@@ -186,7 +225,11 @@ def test_adapter_provenance_is_deterministic_and_student_payload_is_trace_free(t
     assert provenance.legacy_blueprint_fingerprint == _fingerprint(production_legacy)
     assert provenance.canonical_blueprint_fingerprint == _fingerprint(canonical)
 
-    diagnostic_legacy = adapt_canonical_presentation_blueprint(canonical, include_diagnostic_trace=True)
+    diagnostic_legacy = adapt_canonical_presentation_blueprint(
+        canonical,
+        content,
+        include_diagnostic_trace=True,
+    )
     assert "_shadow_trace" in diagnostic_legacy.slides[0].components[0].data
     html_path = render_lesson(
         tmp_path,

@@ -38,7 +38,19 @@ from .models import (
 from .providers import ProviderError
 from .quality import check_classroom_quality, check_quality
 from .renderer import render_lesson
-from .storage import artifact_fingerprint, clear_stale_state, get_project_state, read_json, read_model, read_provider_settings, write_json, write_model, write_text, zip_output
+from .storage import (
+    artifact_fingerprint,
+    clear_stale_state,
+    get_project_state,
+    read_json,
+    read_model,
+    read_provider_settings,
+    release_quality_gate_blockers,
+    write_json,
+    write_model,
+    write_text,
+    zip_output,
+)
 from .strategist import build_interaction_plan, build_lesson_spec, build_media_plan, build_spec_lock
 from .syllabus_engine import (
     build_allowed_text_plan,
@@ -1197,5 +1209,6 @@ def run_full_pipeline(
             project_id,
             stages={"profile", "learning", "design", "presentation", "media", "render", "quality", "delivery"},
         )
-        zip_output(project_id, force=force_export)
+        if not release_quality_gate_blockers(project_id):
+            zip_output(project_id, force=force_export)
     return get_project_state(project_id)

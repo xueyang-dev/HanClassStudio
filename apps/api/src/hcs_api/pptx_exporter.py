@@ -16,7 +16,14 @@ from pptx.util import Inches, Pt
 from .models import AssetManifest, LessonBlueprint, LessonProfile, QualityReport
 from .pptx_design import PROFILE, RECIPES, profile_for_theme
 from .presentation_theme import presentation_theme_for_project
-from .storage import artifact_fingerprint, ensure_project, read_json, read_model, write_json
+from .storage import (
+    artifact_fingerprint,
+    assert_release_quality_gate,
+    ensure_project,
+    read_json,
+    read_model,
+    write_json,
+)
 
 
 SUPPORTED_SLIDE_TYPES = {
@@ -63,32 +70,24 @@ def export_editable_pptx(project_id: str, force: bool = False, export_mode: str 
     blueprint = read_model(project_id, "lesson_blueprint.json", LessonBlueprint)
     if not blueprint:
         raise ValueError("Project needs blueprints/lesson_blueprint.json before editable PPTX export")
-    if _is_production_compatibility_blueprint(blueprint):
+    is_production_compatibility = _is_production_compatibility_blueprint(blueprint)
+    if is_production_compatibility:
+        assert_release_quality_gate(project_id)
         _assert_reconciled_production_contract(project_id)
+    else:
+        # Low-level renderer fixtures may use a hand-authored legacy blueprint,
+        # but any production report that exists still has release authority.
+        assert_release_quality_gate(
+            project_id,
+            required_reports=(("Quality", "quality/quality_report.json"),),
+        )
 
     report = read_model(project_id, "quality_report.json", QualityReport)
-    if not report and not force:
-        raise PermissionError("Run quality gate before editable PPTX export")
-    if report and report.state == "blocked" and not force:
-        raise PermissionError("Quality gate is blocked; pass force=true to export editable PPTX anyway")
     alignment_report = read_json(project_id, "quality/evidence_alignment_report.json") or {}
-    if isinstance(alignment_report, dict) and alignment_report.get("state") == "blocked" and not force:
-        raise PermissionError("Evidence alignment gate is blocked; pass force=true to export editable PPTX anyway")
     readiness_report = read_json(project_id, "quality/presentation_readiness_report.json") or {}
-    if isinstance(readiness_report, dict) and readiness_report.get("state") == "blocked" and not force:
-        raise PermissionError("Presentation readiness gate is blocked; pass force=true to export editable PPTX anyway")
     binding_report = read_json(project_id, "presentation/binding_quality_report.json") or {}
-    if isinstance(binding_report, dict) and binding_report.get("state") == "blocked" and not force:
-        raise PermissionError("Presentation binding gate is blocked; pass force=true to export editable PPTX anyway")
 
-    # Classroom mode: check classroom_quality gate
     is_classroom = export_mode == "classroom"
-    if is_classroom:
-        from .storage import read_model as _rm
-        from .models import ClassroomQualityReport as _CQR
-        cqr = _rm(project_id, "classroom_quality_report.json", _CQR)
-        if cqr and cqr.state == "blocked" and not force:
-            raise PermissionError("Classroom quality gate blocked this export; pass force=true to proceed")
 
     spec_lock = read_json(project_id, "specs/spec_lock.json") or {}
     interaction_plan = read_json(project_id, "blueprints/interaction_plan.json") or {}

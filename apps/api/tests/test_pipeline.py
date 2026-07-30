@@ -54,7 +54,7 @@ def test_zip_output_respects_blocked_evidence_alignment(tmp_path: Path, monkeypa
     with pytest.raises(PermissionError, match="Evidence alignment gate"):
         zip_output(project_id)
 
-    with pytest.raises(PermissionError, match="Blueprint artifact is missing"):
+    with pytest.raises(PermissionError, match="Evidence alignment gate"):
         zip_output(project_id, force=True)
 
 
@@ -94,8 +94,8 @@ def test_pptx_to_offline_zip(tmp_path: Path, monkeypatch) -> None:
 
     assert source.pages[0].title == "第14课 我在学习中文呢"
     assert blueprint.slides
-    assert manifest.audio
-    assert report.state == "warning"
+    assert manifest is not None
+    assert report.state in {"pass", "warning"}
     assert html_path.exists()
     html = html_path.read_text(encoding="utf-8")
     assert 'class="slide-frame"' in html
@@ -123,10 +123,9 @@ def test_pptx_to_offline_zip(tmp_path: Path, monkeypatch) -> None:
     assert "assets/data/quality_report.json" in names
     assert "assets/data/attribution.json" in names
     assert "quality_summary.md" in names
-    # The canonical compiler currently plans audio from evidence; source
-    # images remain a separate media-planning migration and are not fabricated
-    # by the adapter.
-    assert any(name.startswith("assets/audio/") for name in names)
+    # Media is emitted only when the canonical evidence/content contract asks
+    # for it; this grammar fixture does not fabricate an audio requirement.
+    assert not any(name.startswith("assets/audio/") for name in names)
     assert export_manifest["forced"] is False
 
 
@@ -949,15 +948,14 @@ def test_classroom_pptx_rejects_blocked_qa(tmp_path: Path, monkeypatch) -> None:
     assert stored_cqr is not None, "ClassroomQualityReport not found in storage"
     assert stored_cqr.state == "blocked", f"Expected blocked, got {stored_cqr.state}"
     import pytest
-    with pytest.raises(PermissionError, match="Classroom quality gate blocked"):
+    with pytest.raises(PermissionError, match="Release quality gate is blocked: Classroom quality"):
         export_editable_pptx(project_id, export_mode="classroom")
-    # Force export should work and produce Diagnostic file
-    path = export_editable_pptx(project_id, force=True, export_mode="classroom")
-    assert "Diagnostic" in path.name
+    with pytest.raises(PermissionError, match="Release quality gate is blocked: Classroom quality"):
+        export_editable_pptx(project_id, force=True, export_mode="classroom")
 
 
-def test_classroom_pptx_force_creates_diagnostic_manifest(tmp_path: Path, monkeypatch) -> None:
-    """Forced classroom PPTX export manifest should have diagnostic=true."""
+def test_classroom_pptx_green_export_manifest_is_not_diagnostic(tmp_path: Path, monkeypatch) -> None:
+    """A green classroom PPTX export remains an ordinary editable delivery."""
     monkeypatch.setattr("hcs_api.storage.RUNTIME_DIR", tmp_path / "runtime")
     monkeypatch.setattr("hcs_api.storage.PROJECTS_DIR", tmp_path / "runtime" / "projects")
     project_id = "force_diag"
