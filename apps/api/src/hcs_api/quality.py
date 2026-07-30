@@ -106,6 +106,15 @@ def check_quality(project_root: Path, blueprint: LessonBlueprint, manifest: Asse
                     msg = f"{label} 听音选择缺少音频 {comp_audio}"
                     report.missing_audio.append(msg)
                     _block(report, msg)
+            if component.component_type == "ChoiceQuestion":
+                if not component.data.get("answer") or not component.data.get("choices"):
+                    msg = f"{label} 选择题缺少选项或答案"
+                    report.invalid_interactions.append(msg)
+                    _block(report, msg)
+                elif component.data.get("answer") not in component.data.get("choices", []):
+                    msg = f"{label} 选择题答案不在选项中"
+                    report.invalid_interactions.append(msg)
+                    _block(report, msg)
             if component.component_type == "MatchGame":
                 if not component.data.get("pairs"):
                     msg = f"{label} 连线匹配缺少配对数据"

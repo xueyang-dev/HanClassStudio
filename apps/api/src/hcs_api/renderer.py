@@ -327,6 +327,16 @@ def _render_component(component, audio_by_id: dict[str, str], render_mode: str =
   {empty}<div class="choice-grid">{choices}</div>
   <p class="feedback" aria-live="polite"></p>
 </section>"""
+    if component.component_type == "ChoiceQuestion":
+        choices_list = [str(choice) for choice in _list(data.get("choices"))]
+        choices = "".join(f'<button type="button" class="choice">{escape(choice)}</button>' for choice in choices_list)
+        empty = _component_empty("暂无选择项") if not choices_list else ""
+        return f"""<section class="component component-container choice-question" data-answer="{escape(data.get('answer', ''))}"{trace_attrs}>
+  <h2>{title}</h2>
+  <p class="scaffold">{escape(_hint)}</p>
+  {empty}<div class="choice-grid">{choices}</div>
+  <p class="feedback" aria-live="polite"></p>
+</section>"""
     if component.component_type == "MatchGame":
         pairs = [pair for pair in _list(data.get("pairs")) if isinstance(pair, dict)]
         left = "".join(f'<button type="button" data-value="{escape(pair.get("left", ""))}">{escape(pair.get("left", ""))}</button>' for pair in pairs)
@@ -582,13 +592,13 @@ document.addEventListener('click', (event) => {
     Array.from(builder.querySelectorAll('.drop-zone .word-chip')).forEach((item) => bank.appendChild(item));
     builder.querySelector('.feedback').textContent = '';
   }
-  const choice = event.target.closest('.listen-choose .choice');
+  const choice = event.target.closest('.listen-choose .choice, .choice-question .choice');
   if (choice) {
-    const host = choice.closest('.listen-choose');
+    const host = choice.closest('.listen-choose, .choice-question');
     const correct = choice.textContent.trim() === host.dataset.answer;
     choice.classList.toggle('correct', correct);
     choice.classList.toggle('incorrect', !correct);
-    host.querySelector('.feedback').textContent = correct ? '回答正确。' : '再听一次。';
+    host.querySelector('.feedback').textContent = correct ? '回答正确。' : (host.classList.contains('listen-choose') ? '再听一次。' : '再试一次。');
   }
   const matchButton = event.target.closest('.match-game button');
   if (matchButton && !matchButton.classList.contains('matched')) {

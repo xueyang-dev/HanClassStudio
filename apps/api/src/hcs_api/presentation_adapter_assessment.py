@@ -35,6 +35,7 @@ RENDERER_COMPONENT_TYPES = {
     "AudioButton",
     "VocabularyFlipCard",
     "SentenceDragBuilder",
+    "ChoiceQuestion",
     "ListenAndChoose",
     "MatchGame",
     "CharacterFormation",
@@ -102,12 +103,17 @@ def _capability_for_mode(mode: str, units: list, registry: dict[str, dict[str, A
     if mode == "teacher_observation":
         return _capability(mode, unit_ids, "PracticeSlide", None, "teacher_only", [], [], True, False, True)
     if mode == "choice_response":
+        content_complete = all(
+            content_by_unit.get(unit.presentation_unit_id)
+            and content_item_is_complete(content_by_unit[unit.presentation_unit_id])
+            for unit in units
+        )
         return _capability(
-            mode, unit_ids, "PracticeSlide", "VocabularyFlipCard", "fallback",
-            registry.get("VocabularyFlipCard", {}).get("requires", []),
-            registry.get("VocabularyFlipCard", {}).get("optional", []), True, True,
-            "VocabularyFlipCard" in RENDERER_COMPONENT_TYPES,
-            ["No registered generic choice component exists; VocabularyFlipCard preserves learner content and trace, not choice scoring."],
+            mode, unit_ids, "PracticeSlide", "ChoiceQuestion", "exact" if content_complete else "unsupported",
+            registry.get("ChoiceQuestion", {}).get("requires", []),
+            registry.get("ChoiceQuestion", {}).get("optional", []), True, True,
+            "ChoiceQuestion" in RENDERER_COMPONENT_TYPES,
+            [] if content_complete else ["Canonical choice units do not carry the required ChoiceQuestion payload."],
         )
     if mode == "guided_response":
         return _capability(
@@ -223,6 +229,12 @@ def _safe_payload(component_type: str | None, unit, content_item) -> dict[str, A
             "choices": [item.text for item in content_item.options],
             "answer": content_item.accepted_responses[0].normalized_value if content_item.accepted_responses else "",
             "audio_key": audio.asset_id if audio else "",
+            "_shadow_trace": unit.trace.model_dump(mode="json"),
+        }
+    if component_type == "ChoiceQuestion" and content_item:
+        return {
+            "choices": [item.text for item in content_item.options],
+            "answer": content_item.accepted_responses[0].normalized_value if content_item.accepted_responses else "",
             "_shadow_trace": unit.trace.model_dump(mode="json"),
         }
     if component_type == "MatchGame" and content_item:

@@ -17,11 +17,13 @@ from hcs_api.models import (
     LearningActivity,
     LearningGoal,
     LearningStatePlan,
+    LanguageItem,
     LessonBlueprint,
     LessonSlide,
     SlideComponent,
 )
 from hcs_api.presentation_blueprint import compile_shadow_presentation
+from hcs_api.presentation_content import attach_content_references, build_presentation_content_plan
 from hcs_api.presentation_parity import (
     ABSTRACT_BINDING_PATH,
     CANONICAL_BLUEPRINT_PATH,
@@ -51,6 +53,7 @@ def _write_inputs(tmp_path: Path, monkeypatch, *, teacher_only: bool = False, pr
         id="act_1",
         evidence_ids=["ev_1"],
         activity_type="teacher_observation" if teacher_only else "scene_choice",
+        learner_action="" if teacher_only else "Choose the approved response.",
         learner_facing=not teacher_only,
         output_type="teacher_notes" if teacher_only else "selection",
     )
@@ -58,9 +61,22 @@ def _write_inputs(tmp_path: Path, monkeypatch, *, teacher_only: bool = False, pr
         state, EvidencePlan(evidence_specs=[evidence]), ActivityPlan(activities=[activity]), EvidenceAlignmentReport(),
     )
     assert canonical is not None
+    content, _ = build_presentation_content_plan(
+        state,
+        EvidencePlan(evidence_specs=[evidence]),
+        ActivityPlan(activities=[activity]),
+        bindings,
+        canonical,
+        [
+            LanguageItem(id="lang_nihao", target_form="你好", scaffold_meaning="hello"),
+            LanguageItem(id="lang_ninhao", target_form="您好", scaffold_meaning="hello (polite)"),
+        ],
+    )
+    canonical = attach_content_references(canonical, content)
     storage.write_json(project_id, ABSTRACT_BINDING_PATH, bindings.model_dump(mode="json", by_alias=True))
     storage.write_json(project_id, CANONICAL_BLUEPRINT_PATH, canonical.model_dump(mode="json", by_alias=True))
     storage.write_json(project_id, SHADOW_REPORT_PATH, shadow.model_dump(mode="json", by_alias=True))
+    storage.write_json(project_id, "presentation/presentation_content_plan.json", content.model_dump(mode="json", by_alias=True))
     production = LessonBlueprint(
         lesson_title="你好",
         slides=[

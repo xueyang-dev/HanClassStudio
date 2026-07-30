@@ -128,7 +128,7 @@ def build_interaction_plan(blueprint: LessonBlueprint) -> dict[str, Any]:
                     "slide_id": slide.id,
                     "component_id": component.id,
                     "component_type": component.component_type,
-                    "requires_answer": component.component_type in {"SentenceDragBuilder", "ListenAndChoose"},
+                    "requires_answer": component.component_type in {"SentenceDragBuilder", "ChoiceQuestion", "ListenAndChoose"},
                     "requires_audio": component.component_type in {"ListenAndChoose", "AudioButton"},
                 }
             )

@@ -309,6 +309,11 @@ def _render_component(slide, component, y: float) -> float:
         body = "\n".join(part for part in [data.get("audio_text", ""), choices, f"Answer: {data.get('answer', '')}"] if part)
         _add_activity_box(slide, title, body or "Listen and choose activity", 0.85, y, 6.4, 1.55)
         return y + 1.75
+    if component.component_type == "ChoiceQuestion":
+        choices = "\n".join(f"{i + 1}. {choice}" for i, choice in enumerate(_list(data.get("choices"))))
+        body = "\n".join(part for part in [choices, f"Answer: {data.get('answer', '')}"] if part)
+        _add_activity_box(slide, title, body or "Choice activity", 0.85, y, 6.4, 1.55)
+        return y + 1.75
     if component.component_type == "MatchGame":
         pairs = [pair for pair in _list(data.get("pairs")) if isinstance(pair, dict)]
         body = "\n".join(f"{pair.get('left', '')}   ⟷   {pair.get('right', '')}" for pair in pairs) or "Match pairs"
@@ -464,6 +469,8 @@ def _render_master_slide(slide, root: Path, source, deck, manifest: AssetManifes
         _master_objectives(slide, source, deck)
     elif layout == "two_card_contrast":
         _master_contrast(slide, root, source, deck, manifest)
+    elif layout == "choice_question":
+        _master_choice(slide, source, deck)
     elif layout == "listen_choose":
         _master_listen(slide, source, deck)
     elif layout == "match_pairs":
@@ -591,6 +598,18 @@ def _master_listen(slide, source, deck) -> None:
         _add_text(slide, choice, x + 0.62, 3.48, card_width - 0.82, 0.62, 32, bold=True, color=_rgb(PROFILE.ink), center=True, font_name=PROFILE.chinese_font)
 
 
+def _master_choice(slide, source, deck) -> None:
+    _master_header(slide, source.title or "选一选", _first_scaffold(source) or "Choose the best answer.")
+    component = next((c for c in source.components if c.component_type == "ChoiceQuestion"), None)
+    choices = [str(choice) for choice in (component.data.get("choices", []) if component else [])][:4]
+    card_width = (11.45 - max(0, len(choices) - 1) * 0.35) / max(1, len(choices))
+    for index, choice in enumerate(choices):
+        x = 0.95 + index * (card_width + 0.35)
+        _master_card(slide, x, 2.35, card_width, 2.15, "FFFFFF")
+        _add_text(slide, chr(65 + index), x + 0.18, 2.58, 0.45, 0.42, 18, bold=True, color=_rgb(PROFILE.accent), center=True)
+        _add_text(slide, choice, x + 0.62, 3.05, card_width - 0.82, 0.68, 30, bold=True, color=_rgb(PROFILE.ink), center=True, font_name=PROFILE.chinese_font)
+
+
 def _master_match(slide, source, deck) -> None:
     _master_header(slide, source.title or "连一连", _first_scaffold(source) or "Match each greeting with its meaning.")
     component = next((c for c in source.components if c.component_type == "MatchGame"), None)
@@ -664,7 +683,7 @@ def _first_scaffold(source) -> str:
 
 SUPPORTED_DECK_LAYOUTS: set[str] = {
     "cover_title", "objectives_cards", "single_item_focus",
-    "two_card_contrast", "listen_choose", "dialogue_bubbles",
+    "two_card_contrast", "choice_question", "listen_choose", "dialogue_bubbles",
     "match_pairs", "summary_cards", "generic_content",
 }
 

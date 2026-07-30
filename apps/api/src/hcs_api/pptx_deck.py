@@ -190,7 +190,9 @@ def _map_slide_to_deck(
 
     elif st == "PracticeSlide":
         component_types = {component.component_type for component in slide.components}
-        if "ListenAndChoose" in component_types:
+        if "ChoiceQuestion" in component_types:
+            deck.traditional_layout = "choice_question"
+        elif "ListenAndChoose" in component_types:
             deck.traditional_layout = "listen_choose"
         elif "MatchGame" in component_types:
             deck.traditional_layout = "match_pairs"

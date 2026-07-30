@@ -22,8 +22,8 @@ from .models import (
 UNSUITABLE_ZB_COMPONENTS = {"SentenceDragBuilder", "open_response", "role_play_scene", "OpenResponse", "RolePlayScene"}
 
 ACTIVITY_COMPONENT_HINTS = {
-    "scene_choice": {"ListenAndChoose", "ChoicePrompt", "VocabularyFlipCard", "GrammarContrast"},
-    "multiple_choice": {"ListenAndChoose", "ChoicePrompt", "QuizCard"},
+    "scene_choice": {"ChoiceQuestion", "ListenAndChoose", "ChoicePrompt", "VocabularyFlipCard", "GrammarContrast"},
+    "multiple_choice": {"ChoiceQuestion", "ListenAndChoose", "ChoicePrompt", "QuizCard"},
     "match_pairs": {"MatchGame", "MatchPairs"},
     "listen_choose": {"ListenAndChoose", "DialoguePractice", "VocabularyFlipCard"},
     "drag_sentence": {"SentenceDragBuilder"},

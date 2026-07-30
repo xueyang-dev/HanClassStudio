@@ -34,7 +34,7 @@ class PresentationAdapterError(ValueError):
 # projection; ``None`` means a deterministic static page, never an implicit
 # fallback for an unknown mode.
 MODE_ADAPTER_MATRIX = {
-    "choice_response": {"slide_type": "PracticeSlide", "component_type": "VocabularyFlipCard", "title": "选择练习"},
+    "choice_response": {"slide_type": "PracticeSlide", "component_type": "ChoiceQuestion", "title": "选择练习"},
     "listening_choice": {"slide_type": "PracticeSlide", "component_type": "ListenAndChoose", "title": "听音选择"},
     "matching_response": {"slide_type": "PracticeSlide", "component_type": "MatchGame", "title": "匹配练习"},
     "guided_response": {"slide_type": "PracticeSlide", "component_type": None, "title": "引导回应"},
@@ -89,15 +89,12 @@ def adapt_canonical_presentation_blueprint(
         _teacher_support_slide(index, unit)
         for index, unit in enumerate(teacher_units, start=teacher_start)
     )
-    vocabulary = list(dict.fromkeys(
-        block.text
-        for slide in slides
-        for block in slide.content_blocks
-        if block.text
-    ))
     return LessonBlueprint(
         lesson_title=blueprint.lesson_title,
-        key_vocabulary=[{"word": item} for item in vocabulary],
+        # Vocabulary authority remains in the kernel/content artifacts. Flat
+        # slide text is not a safe substitute for a word + pronunciation +
+        # scaffold-meaning contract.
+        key_vocabulary=[],
         slides=slides,
         artifact_role="legacy_compatibility",
         canonical_source_artifact=CANONICAL_BLUEPRINT_PATH,
@@ -310,7 +307,17 @@ def _components_for_unit(
         return []
     display_items = content_item.display_items if content_item else unit.learner_facing_content
     if content_item and mode == "choice_response":
-        display_items = [option.text for option in content_item.options]
+        if content_item.options and content_item.accepted_responses:
+            return [SlideComponent(
+                id=f"unit_{index}_choice",
+                component_type="ChoiceQuestion",
+                data=diagnostic_data({
+                    "choices": [option.text for option in content_item.options],
+                    "answer": content_item.accepted_responses[0].normalized_value,
+                    "hint": content_item.learner_safe_hint,
+                }),
+            )]
+        return []
     if mode == "character_formation":
         character = display_items[0] if display_items else ""
         if not character:
@@ -323,21 +330,6 @@ def _components_for_unit(
                 "character": character,
                 "parts": list(character),
                 "explanation": content_item.prompt if content_item else "观察目标汉字的结构。",
-            }),
-        )]
-    if mode == "choice_response" and display_items:
-        return [SlideComponent(
-            id=f"unit_{index}_choice",
-            component_type="VocabularyFlipCard",
-            data=diagnostic_data({
-                "items": [
-                    {
-                        "word": content,
-                        "audio_key": f"unit_{index}_choice_{item_index}",
-                        "audio_text": content,
-                    }
-                    for item_index, content in enumerate(display_items, start=1)
-                ],
             }),
         )]
     if mode == "guided_response" and include_diagnostic_trace and display_items:

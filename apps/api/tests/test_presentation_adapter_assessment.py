@@ -17,6 +17,7 @@ from hcs_api.models import (
     LearningActivity,
     LearningGoal,
     LearningStatePlan,
+    LanguageItem,
     LessonSlide,
     SlideComponent,
 )
@@ -29,6 +30,7 @@ from hcs_api.presentation_adapter_assessment import (
     run_presentation_adapter_assessment,
 )
 from hcs_api.presentation_blueprint import compile_shadow_presentation
+from hcs_api.presentation_content import attach_content_references, build_presentation_content_plan
 
 
 def _write_inputs(tmp_path: Path, monkeypatch, *, evidence_type: str = "deterministic_choice", teacher_only: bool = False):
@@ -50,15 +52,29 @@ def _write_inputs(tmp_path: Path, monkeypatch, *, evidence_type: str = "determin
         evidence_ids=["ev_1"],
         activity_type="teacher_observation" if teacher_only else "scene_choice",
         output_type="teacher_notes" if teacher_only else "selection",
+        learner_action="" if teacher_only else "Choose the approved response.",
         learner_facing=not teacher_only,
     )
     bindings, canonical, shadow = compile_shadow_presentation(
         state, EvidencePlan(evidence_specs=[evidence]), ActivityPlan(activities=[activity]), EvidenceAlignmentReport(),
     )
     assert canonical is not None
+    content, _ = build_presentation_content_plan(
+        state,
+        EvidencePlan(evidence_specs=[evidence]),
+        ActivityPlan(activities=[activity]),
+        bindings,
+        canonical,
+        [
+            LanguageItem(id="lang_nihao", target_form="你好", scaffold_meaning="hello"),
+            LanguageItem(id="lang_ninhao", target_form="您好", scaffold_meaning="hello (polite)"),
+        ],
+    )
+    canonical = attach_content_references(canonical, content)
     storage.write_json(project_id, ABSTRACT_BINDING_PATH, bindings.model_dump(mode="json", by_alias=True))
     storage.write_json(project_id, CANONICAL_BLUEPRINT_PATH, canonical.model_dump(mode="json", by_alias=True))
     storage.write_json(project_id, SHADOW_REPORT_PATH, shadow.model_dump(mode="json", by_alias=True))
+    storage.write_json(project_id, "presentation/presentation_content_plan.json", content.model_dump(mode="json", by_alias=True))
     return project_id, root, canonical
 
 
@@ -77,9 +93,9 @@ def test_adapter_assessment_maps_known_presentation_modes(tmp_path: Path, monkey
     report = run_presentation_adapter_assessment(project_id)
 
     mapping = json.loads((root / MAPPING_PLAN_PATH).read_text(encoding="utf-8"))["capabilities"]
-    assert report.fallback_mappings_count == 1
+    assert report.exact_mappings_count == 1
     assert mapping[0]["presentation_mode"] == "choice_response"
-    assert mapping[0]["recommended_legacy_component_type"] == "VocabularyFlipCard"
+    assert mapping[0]["recommended_legacy_component_type"] == "ChoiceQuestion"
 
 
 def test_adapter_assessment_flags_unsupported_learner_mode(tmp_path: Path, monkeypatch) -> None:
@@ -125,13 +141,14 @@ def test_adapter_assessment_blocks_teacher_leakage(tmp_path: Path, monkeypatch) 
     assert report.teacher_channel_findings
 
 
-def test_adapter_assessment_warns_on_fallback_mapping(tmp_path: Path, monkeypatch) -> None:
+def test_adapter_assessment_reports_exact_choice_mapping(tmp_path: Path, monkeypatch) -> None:
     project_id, _, _ = _write_inputs(tmp_path, monkeypatch)
 
     report = run_presentation_adapter_assessment(project_id)
 
     assert report.state == "warning"
-    assert report.fallback_modes == ["choice_response"]
+    assert report.fallback_modes == []
+    assert report.exact_mappings_count == 1
 
 
 def test_adapter_assessment_does_not_require_renderer_changes() -> None:
@@ -153,7 +170,7 @@ def test_adapter_payload_requirements_are_validated(tmp_path: Path, monkeypatch)
 
     report = run_presentation_adapter_assessment(project_id)
 
-    assert any("choices, answer, audio_key" in finding for finding in report.component_payload_findings)
+    assert any("audio_key" in finding for finding in report.component_payload_findings)
 
 
 def test_teacher_only_units_are_not_mapped_to_learner_components(tmp_path: Path, monkeypatch) -> None:
@@ -173,7 +190,7 @@ def test_registered_component_mapping_preferred_over_generic_fallback_when_avail
     run_presentation_adapter_assessment(project_id)
 
     capability = json.loads((root / MAPPING_PLAN_PATH).read_text(encoding="utf-8"))["capabilities"][0]
-    assert capability["recommended_legacy_component_type"] == "VocabularyFlipCard"
+    assert capability["recommended_legacy_component_type"] == "ChoiceQuestion"
     assert capability["renderer_supported"] is True
 
 

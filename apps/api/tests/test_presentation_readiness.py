@@ -172,7 +172,7 @@ def test_presentation_readiness_blocks_zip_export(tmp_path: Path, monkeypatch) -
     with pytest.raises(PermissionError, match="Presentation readiness gate"):
         storage.zip_output("blocked_readiness")
 
-    with pytest.raises(PermissionError, match="Blueprint artifact is missing"):
+    with pytest.raises(PermissionError, match="Presentation readiness gate"):
         storage.zip_output("blocked_readiness", force=True)
 
 

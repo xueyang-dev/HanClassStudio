@@ -1373,7 +1373,7 @@ class RealizationReport(BaseModel):
 
 TraditionalLayout = Literal[
     "cover_title", "objectives_cards", "single_item_focus",
-    "two_card_contrast", "listen_choose", "dialogue_bubbles",
+    "two_card_contrast", "choice_question", "listen_choose", "dialogue_bubbles",
     "match_pairs", "summary_cards", "generic_content",
 ]
 

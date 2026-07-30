@@ -14,7 +14,7 @@ LEARNER_FACING_FORBIDDEN_LABELS = {
     "SentenceDragBuilder", "GrammarPatternSlide", "VocabularyFlipCard",
     "VocabularySlide", "ObjectiveSlide", "WarmUpSlide", "PracticeSlide",
     "SummarySlide", "CoverSlide", "DialogueSlide",
-    "MatchGame", "ListenAndChoose", "AudioButton",
+    "MatchGame", "ListenAndChoose", "ChoiceQuestion", "AudioButton",
     "component", "fallback", "debug", "provider_required",
     "Image placeholder", "Clean educational illustration",
 }

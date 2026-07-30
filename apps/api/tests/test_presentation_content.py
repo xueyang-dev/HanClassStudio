@@ -22,8 +22,12 @@ from hcs_api.models import (
     LearningActivity,
     LearningGoal,
     LearningStatePlan,
+    LessonProfile,
     PresentationContentItem,
+    QualityReport,
 )
+from hcs_api.pptx_deck import build_pptx_deck_plan
+from hcs_api.renderer import render_lesson
 from hcs_api.pipeline import write_presentation_content_shadow_artifacts
 from hcs_api.presentation_adapter_assessment import run_presentation_adapter_assessment
 from hcs_api.presentation_blueprint import compile_shadow_presentation
@@ -230,8 +234,31 @@ def test_adapter_uses_content_contract_for_choice_payload() -> None:
 
     adapted = adapt_canonical_presentation_blueprint(canonical, plan)
 
-    assert adapted.slides[0].components[0].component_type == "VocabularyFlipCard"
-    assert [item["word"] for item in adapted.slides[0].components[0].data["items"]] == [option.text for option in plan.content_items[0].options]
+    assert adapted.slides[0].components[0].component_type == "ChoiceQuestion"
+    assert adapted.slides[0].components[0].data["choices"] == [option.text for option in plan.content_items[0].options]
+    assert adapted.slides[0].components[0].data["answer"] == "你好"
+
+
+def test_choice_response_renders_as_a_real_choice_component(tmp_path: Path) -> None:
+    _, _, _, _, canonical, _, plan, _ = _build(
+        "deterministic_choice",
+        accepted_values=["你好"],
+    )
+    adapted = adapt_canonical_presentation_blueprint(canonical, plan)
+
+    html = render_lesson(
+        tmp_path,
+        LessonProfile(lesson_title="选择练习"),
+        adapted,
+        AssetManifest(),
+        QualityReport(state="pass"),
+    ).read_text(encoding="utf-8")
+    deck = build_pptx_deck_plan(adapted)
+
+    assert 'class="component component-container choice-question"' in html
+    assert 'data-answer="你好"' in html
+    assert 'class="flip-card"' not in html
+    assert deck.slides[0].traditional_layout == "choice_question"
 
 
 def test_adapter_uses_content_contract_for_matching_payload() -> None:
