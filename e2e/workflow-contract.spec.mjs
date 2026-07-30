@@ -250,13 +250,13 @@ test("first-use provider selection exposes a capability-scoped sandbox without c
   await page.addInitScript(() => {
     window.localStorage.removeItem("hcs_onboarding_seen");
   });
+  const capabilityResponse = await page.request.get("http://127.0.0.1:8012/api/settings/providers/capabilities");
+  const capabilities = await capabilityResponse.json();
   await page.route("**/api/settings/providers/capabilities", async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    const filtered = body.map((descriptor) => blockCapabilities.has(descriptor.capability)
+    const filtered = capabilities.map((descriptor) => blockCapabilities.has(descriptor.capability)
       ? { ...descriptor, available: false, configured: false }
       : descriptor);
-    await route.fulfill({ response, json: filtered });
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(filtered) });
   });
 
   await page.goto("/");
