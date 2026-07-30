@@ -211,7 +211,7 @@ The internal route is disabled by default. Its current whole-lesson allowlist is
 - `listening_choice`
 - `matching_response`
 
-Unsupported or conditional modes must remain isolated from the internal route. `choice_response` still lacks a native generic scored-choice component. Guided response, role play, and a production teacher channel are not cutover-ready.
+Unsupported or conditional modes must remain isolated from the internal route. The production adapter now has explicit mappings for `choice_response`, `listening_choice`, `matching_response`, `guided_response`, `role_play_response`, `character_formation`, and the teacher channel; unknown modes and semantically incomplete routes are blocked by eligibility rather than downgraded.
 
 ## Next Work
 

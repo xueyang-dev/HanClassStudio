@@ -58,6 +58,7 @@ Source
 → Abstract Presentation Bindings
 → Canonical Presentation Blueprint
 → Legacy LessonBlueprint Adapter
+→ media finalization / reconciliation / readiness
 → Renderers
 → Quality Gates
 → Export
@@ -104,9 +105,9 @@ The v2 canonical path separates four responsibilities:
 ## Current Production, Diagnostic, And Internal Routes
 
 ```text
-Production: Kernel → content/media contracts → abstract bindings → canonical blueprint → legacy adapter → v1 bindings → existing renderers → public exports
+Production: Kernel → content/media contracts → abstract bindings → canonical blueprint → legacy adapter → media finalization/reconciliation → v1 bindings → existing renderers → public exports
 Compatibility: `blueprints/lesson_blueprint.json`, interaction/media plans, and v1 bindings are deterministic adapter outputs
-Diagnostics: parity, projection, reconciliation, adapter assessment, and shadow reports explain or validate production artifacts
+Diagnostics: parity, projection, adapter assessment, and shadow reports explain or validate production artifacts
 Internal experiment: eligible whole lesson → v2 readiness → lesson_v2_internal.html → rendered-output review
 ```
 
@@ -120,8 +121,8 @@ The internal route is disabled by default, does not overwrite production output,
 | Pedagogical gate | evidence alignment report | Goal-Evidence-Activity validity |
 | Canonical presentation | content plan, media request plan, abstract bindings, canonical blueprint | renderer-neutral content and presentation structure |
 | Legacy compatibility | lesson blueprint, legacy mapping/provenance, v1 bindings, interaction plan, media plan | deterministic renderer input only |
-| Production presentation gates | content/media-request reports, presentation readiness, and v1 binding quality | block incomplete renderer inputs |
-| Diagnostic-only | shadow, parity, projection, reconciliation, assessment, cutover, and rendered-output reports | explain and validate a run |
+| Production presentation gates | content/media-request reports, reconciliation, presentation readiness, and v1 binding quality | block incomplete renderer inputs |
+| Diagnostic-only | shadow, parity, projection, adapter assessment, cutover, and rendered-output reports | explain and validate a run |
 
 ## Lesson Spec And Spec Lock
 

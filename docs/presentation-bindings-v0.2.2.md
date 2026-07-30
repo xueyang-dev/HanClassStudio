@@ -48,6 +48,7 @@ Learning State / Evidence / Activity / Language artifacts
 → presentation/presentation_media_request_plan.json
 → presentation/abstract_activity_bindings.json
 → presentation/presentation_blueprint.json
+→ media finalization and reconciled content
 → deterministic LegacyLessonBlueprint compatibility artifact
 → existing HTML/PPTX renderers
 → quality gates and export
@@ -80,6 +81,11 @@ Legacy presentation IDs are allowed only in compatibility artifacts such as:
 - renderer-specific plans and manifests;
 - shadow adapter output used only to validate compatibility.
 
+`presentation/presentation_teacher_plan.json` is the production teacher-channel
+artifact. `presentation/legacy_component_mapping.json` and
+`presentation/legacy_blueprint_provenance.json` are the production trace and
+fingerprint artifacts; they keep renderer IDs out of canonical learner content.
+
 ## Teacher Channel Boundary
 
 Teacher-only evidence may route to speaker notes, teacher observation, teacher HTML, or diagnostic export. It must not receive a learner-facing mode or appear in learner prompts, options, answers, hints, or embedded learner data.
@@ -97,6 +103,7 @@ State-Evidence kernel
 → presentation/legacy_blueprint_provenance.json
 → adapter-generated blueprints/lesson_blueprint.json
 → presentation/activity_bindings.json
+→ media finalization and reconciliation
 → presentation readiness
 → existing HTML/PPTX renderers
 → export
@@ -119,7 +126,13 @@ The internal route is disabled by default and uses whole-lesson routing. Its cur
 - `listening_choice`
 - `matching_response`
 
-`choice_response` remains fallback-only because the registry lacks a native generic scored-choice component. Guided response and role play are not cutover-ready, and teacher observation has no production teacher-channel adapter.
+The production adapter matrix is explicit: `choice_response` uses the registered
+`VocabularyFlipCard`, listening/matching use `ListenAndChoose`/`MatchGame`,
+`guided_response` is a static guided page, `role_play_response` is a dialogue
+page, `character_formation` uses `CharacterFormation`, and
+`teacher_observation` is emitted through `presentation_teacher_plan.json` to
+speaker notes or a teacher support slide. Unknown modes are blocked; they are
+not absorbed by a generic VocabularyFlipCard.
 
 ## Quality And Report Dependency
 

@@ -160,12 +160,111 @@ The internal v2 HTML route remains experimental. Its parity, projection,
 assessment, and rendered-output reports are diagnostics; canonical production
 artifact creation no longer depends on experimental flags.
 
+## Review-blocker remediation
+
+The production eligibility gate is now explicit at
+`quality/production_presentation_eligibility_report.json`. It checks route
+support, Goal → Evidence → Activity coverage, adapter mode support, the five
+required structural roles, and whether every teacher-only unit has a concrete
+teacher-channel target. A blocked report writes
+`quality/presentation_revision_plan.json` and removes the production legacy
+blueprint and downstream media/render/export outputs; it never invokes the
+legacy Source → Slides generator.
+
+### Production route fixtures
+
+The semantic fixture matrix in
+`apps/api/tests/test_production_presentation_semantics.py` covers:
+
+| Route | Production semantic coverage |
+| --- | --- |
+| `greeting_lesson` | greeting recognition, politeness choice, controlled greeting |
+| `vocabulary_lesson` | core vocabulary recognition and guided use |
+| `dialogue_lesson` | approved dialogue input, response choice, role practice |
+| `character_lesson` | character recognition and `character_formation` |
+| `grammar_pattern_lesson` | approved grammar pattern and guided application |
+| `mixed_lesson` | at least two preserved activity semantics, not a single recognition page |
+
+These routes are currently production-eligible. An unknown route, incomplete
+goal/evidence/activity coverage, missing structural role, or unsupported mode is
+blocked with a stable error code. No route is silently downgraded to a generic
+vocabulary lesson. Route-specific required modes are also enforced: dialogue
+requires role practice, character requires character formation, grammar requires
+guided response, and mixed lessons require at least two preserved learner modes.
+The current blocked set is therefore: unknown routes, any listed route whose
+source-grounded candidates or kernel goal coverage are missing, and any route
+whose canonical mode matrix is incomplete. No route in the six-fixture matrix is
+intentionally blocked when its required source semantics are present.
+
+### Canonical → legacy adapter matrix
+
+The production adapter uses one explicit matrix in
+`blueprint_compatibility.py`:
+
+| Canonical mode | Legacy projection | Learner-facing title |
+| --- | --- | --- |
+| `choice_response` | registered `VocabularyFlipCard` | 选择练习 |
+| `listening_choice` | registered `ListenAndChoose` | 听音选择 |
+| `matching_response` | registered `MatchGame` | 匹配练习 |
+| `guided_response` | deterministic static `PracticeSlide` | 引导回应 |
+| `role_play_response` | deterministic `DialogueSlide` | 角色练习 |
+| `character_formation` | registered `CharacterFormation` | 汉字练习 |
+| `teacher_observation` | teacher support slide / notes | 教师支持 |
+
+Unknown modes raise `PresentationAdapterError` and are converted into a
+blocked production revision. Internal mode names are not used as student-page
+titles. Structural units provide `lesson_opening`, `route_preview`,
+`input_modeling`, `learner_activity`, and `consolidation_summary` provenance;
+they carry no fabricated evidence IDs.
+
+### Unified media close and teacher channel
+
+`finalize_production_media_contract()` is the single media close for the full
+pipeline, `/media`, media review, replacement, and `/render` auto-media. It
+links request assets, runs post-media reconciliation, rewrites the reconciled
+content report and canonical references, reruns the legacy adapter and mapping,
+updates v1 bindings/readiness, and blocks before render/export if any step is
+blocked. Renderer/PPTX/export technical gates require the reconciled content
+plan, reconciliation report, non-blocked reconciliation state, and current
+reconciled provenance fingerprint.
+
+`presentation/presentation_teacher_plan.json` is the teacher-only delivery
+artifact. Each item stores activity/evidence, observation instructions,
+success criteria, fallback/remediation, the canonical unit, and the resolved
+legacy slide target. The PPTX adapter appends these items to speaker notes;
+the classroom HTML renderer filters `teacher_only` support slides and does not
+include teacher-only text in the learner payload. Final delivery targets never
+use `slide_id=0`.
+
+The semantic regression suite proves that `/blueprint → /media → /render` and
+`run_full_pipeline()` produce the same canonical/reconciled content, media
+request, legacy mapping, provenance, teacher plan, and legacy compatibility
+contract. It also proves that an empty/invalid media manifest blocks both
+entrypoint families before render/export.
+
+### Current boundary and remaining migration
+
+- Production routes use the deterministic State–Evidence compiler and
+  canonical adapter path only.
+- `agents.build_blueprint()`, `pipeline.generate_lesson_blueprint()`, and
+  `providers.generate_blueprint_with_llm()` remain compatibility aliases for
+  explicit fixture, migration-comparison, and diagnostic callers. They are not
+  reachable from production pipeline or Blueprint API routes.
+- Non-deterministic LLM Providers still return
+  `llm_production_contract_unsupported`; upstream LLM generation of teaching
+  candidates/goals/evidence suggestions is the next migration phase. There is
+  no silent complete-`slides[]` fallback.
+- Real teaching validation remains pending. The main technical debt is richer
+  route-specific kernel authoring and a future native renderer contract so the
+  compatibility adapter can eventually be retired.
+
 ## Verification
 
-- Backend: `652 passed, 3 skipped` with the State–Evidence production-cutover
-  tests included.
-- Frontend state contract: passed.
-- Frontend TypeScript/Vite build: passed.
-- Playwright: `14 passed`.
+- Backend: current full run is `665 passed, 3 skipped` with route semantics,
+  teacher-channel, stepwise/full-pipeline, and reconciliation-block tests.
+- `npm test`: passed (`665 passed, 3 skipped`; frontend state contract passed).
+- Frontend TypeScript/Vite build (`npm run build:web`): passed.
+- Playwright (`npm run test:e2e`): `14 passed`.
+- Python compileall and `git diff --check`: passed.
 - Existing HTML, classroom HTML, PPTX, speaker-note, interaction, quality, and
   ZIP regression tests remain green.
