@@ -25,6 +25,9 @@ def _activity_for_evidence(evidence: EvidenceSpec, learner_level: str) -> Learni
         "matching": "match_pairs",
         "role_play": "role_play",
     }.get(evidence.evidence_type, "guided_response")
+    if "character_formation" in evidence.evidence_id:
+        activity_type = "character_formation"
+        teacher_only = False
     return LearningActivity(
         id=evidence.collector_refs[0] if evidence.collector_refs else f"act_{evidence.evidence_id}",
         evidence_ids=[evidence.evidence_id],

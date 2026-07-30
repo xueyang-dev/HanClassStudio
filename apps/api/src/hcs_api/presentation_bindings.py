@@ -112,15 +112,8 @@ def check_activity_bindings(
             report.blocking.append(f"Binding '{binding.binding_id}' references unknown evidence '{binding.evidence_id}'")
         activity = activities.get(binding.activity_id)
         ev = evidence.get(binding.evidence_id)
-        teacher_target = bool(
-            activity and not activity.learner_facing
-            or ev and (
-                ev.collection_method == "teacher_observation"
-                or ev.evidence_type == "teacher_observation"
-            )
-        )
         slide = slides.get(binding.slide_id)
-        if not slide and not (binding.slide_id == 0 and teacher_target):
+        if not slide:
             report.blocking.append(f"Binding '{binding.binding_id}' references unknown slide '{binding.slide_id}'")
             continue
         component = None

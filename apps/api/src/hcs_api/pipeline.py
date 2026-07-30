@@ -27,6 +27,8 @@ from .models import (
     PresentationBindingPlan,
     PresentationContentPlan,
     PresentationMediaRequestPlan,
+    PresentationTeacherPlan,
+    ProductionPresentationEligibilityReport,
     ProjectState,
     ProviderSettings,
     QualityReport,
@@ -55,10 +57,13 @@ PRODUCTION_PRESENTATION_ARTIFACTS = (
     "presentation/presentation_media_request_plan.json",
     "presentation/legacy_component_mapping.json",
     "presentation/legacy_blueprint_provenance.json",
+    "presentation/presentation_teacher_plan.json",
     "quality/presentation_content_report.json",
     "quality/presentation_media_request_report.json",
+    "quality/presentation_asset_reconciliation_report.json",
     "quality/presentation_shadow_report.json",
     "quality/presentation_readiness_report.json",
+    "quality/production_presentation_eligibility_report.json",
     "presentation/activity_bindings.json",
     "presentation/binding_quality_report.json",
 )
@@ -119,6 +124,9 @@ UPSTREAM_PRESENTATION_ARTIFACTS = (
     "presentation/presentation_content_plan.json",
     "presentation/presentation_content_plan.reconciled.json",
     "presentation/presentation_media_request_plan.json",
+    "presentation/presentation_teacher_plan.json",
+    "quality/production_presentation_eligibility_report.json",
+    "quality/presentation_asset_reconciliation_report.json",
 )
 
 PRODUCTION_RESET_ARTIFACTS = (
@@ -164,6 +172,8 @@ class _BlueprintStage:
     provenance: Any | None = None
     binding_plan: PresentationBindingPlan | None = None
     readiness: Any | None = None
+    teacher_plan: PresentationTeacherPlan | None = None
+    eligibility: ProductionPresentationEligibilityReport | None = None
     blocked: bool = False
 
 
@@ -202,12 +212,14 @@ def production_blueprint_stage_is_current(project_id: str) -> bool:
         "presentation/presentation_media_request_plan.json",
         "presentation/legacy_component_mapping.json",
         "presentation/legacy_blueprint_provenance.json",
+        "presentation/presentation_teacher_plan.json",
         "presentation/activity_bindings.json",
         "presentation/binding_quality_report.json",
         "quality/presentation_content_report.json",
         "quality/presentation_media_request_report.json",
         "quality/presentation_shadow_report.json",
         "quality/presentation_readiness_report.json",
+        "quality/production_presentation_eligibility_report.json",
     )
     if any(read_json(project_id, path) is None for path in required):
         return False
@@ -220,6 +232,7 @@ def production_blueprint_stage_is_current(project_id: str) -> bool:
             "quality/presentation_media_request_report.json",
             "quality/presentation_shadow_report.json",
             "quality/presentation_readiness_report.json",
+            "quality/production_presentation_eligibility_report.json",
             "quality/presentation_revision_plan.json",
         )
     ):
@@ -501,6 +514,20 @@ def write_presentation_media_request_artifacts(project_id: str):
     return run_presentation_media_request_plan(project_id)
 
 
+def write_presentation_teacher_plan(
+    project_id: str,
+    canonical_blueprint,
+    evidence_plan,
+    activity_plan,
+    mapping_plan=None,
+):
+    from .presentation_teacher import build_presentation_teacher_plan
+
+    plan = build_presentation_teacher_plan(canonical_blueprint, evidence_plan, activity_plan, mapping_plan)
+    write_json(project_id, "presentation/presentation_teacher_plan.json", plan.model_dump(mode="json", by_alias=True))
+    return plan
+
+
 def write_legacy_compatibility_artifacts(
     project_id: str,
     canonical_blueprint,
@@ -508,6 +535,8 @@ def write_legacy_compatibility_artifacts(
     media_request_plan=None,
     *,
     allow_planned_media: bool = False,
+    evidence_plan=None,
+    activity_plan=None,
 ):
     """Adapt canonical presentation into the existing HTML/PPTX input shape."""
     from .blueprint_compatibility import (
@@ -524,6 +553,11 @@ def write_legacy_compatibility_artifacts(
     )
     normalize_component_ids(legacy)
     mapping = build_legacy_component_mapping(canonical_blueprint, legacy, content_plan)
+    teacher_plan = None
+    if evidence_plan is not None and activity_plan is not None:
+        teacher_plan = write_presentation_teacher_plan(
+            project_id, canonical_blueprint, evidence_plan, activity_plan, mapping,
+        )
     upstream_fingerprints = {
         path: fingerprint
         for path in UPSTREAM_PRESENTATION_ARTIFACTS
@@ -534,6 +568,9 @@ def write_legacy_compatibility_artifacts(
         legacy,
         mapping,
         upstream_artifact_fingerprints=upstream_fingerprints,
+        reconciled_content_fingerprint=artifact_fingerprint(
+            project_id, "presentation/presentation_content_plan.reconciled.json"
+        ) or "",
     )
     write_json(project_id, "presentation/legacy_component_mapping.json", mapping.model_dump(mode="json", by_alias=True))
     write_json(project_id, "presentation/legacy_blueprint_provenance.json", provenance.model_dump(mode="json", by_alias=True))
@@ -543,6 +580,145 @@ def write_legacy_compatibility_artifacts(
     write_json(project_id, "blueprints/interaction_plan.json", build_interaction_plan(legacy))
     write_json(project_id, "blueprints/media_plan.json", build_media_plan(legacy))
     return legacy, mapping, provenance
+
+
+@dataclass(frozen=True)
+class _ProductionMediaFinalization:
+    state: str
+    reconciliation: Any | None = None
+    legacy: LessonBlueprint | None = None
+    mapping: Any | None = None
+    provenance: Any | None = None
+    teacher_plan: PresentationTeacherPlan | None = None
+    binding_plan: PresentationBindingPlan | None = None
+    readiness: Any | None = None
+    blocking: tuple[str, ...] = ()
+
+
+def finalize_production_media_contract(
+    project_id: str,
+    manifest: AssetManifest,
+    *,
+    stage: _BlueprintStage | None = None,
+) -> _ProductionMediaFinalization:
+    """Close the same reconciled production contract for every media entrypoint."""
+    from .models import CanonicalPresentationBlueprint
+    from .presentation_asset_reconciliation import run_post_media_presentation_reconciliation
+    from .presentation_media_requests import run_presentation_media_asset_linkage
+
+    write_model(project_id, "asset_manifest.json", manifest)
+    run_presentation_media_asset_linkage(project_id, manifest)
+    reconciliation = run_post_media_presentation_reconciliation(project_id, manifest)
+    if reconciliation.state == "blocked":
+        blocking = tuple(reconciliation.blocking or ("Post-media presentation reconciliation is blocked.",))
+        _remove_media_blocked_artifacts(project_id)
+        _write_presentation_revision_artifact(
+            project_id, blocking=blocking, stage="presentation_asset_reconciliation",
+        )
+        return _ProductionMediaFinalization(state="blocked", reconciliation=reconciliation, blocking=blocking)
+
+    canonical_payload = read_json(project_id, "presentation/presentation_blueprint.json")
+    content_payload = read_json(project_id, "presentation/presentation_content_plan.reconciled.json")
+    request_payload = read_json(project_id, "presentation/presentation_media_request_plan.json")
+    if not canonical_payload or not content_payload:
+        blocking = ("Reconciled canonical presentation inputs are missing.",)
+        _remove_media_blocked_artifacts(project_id)
+        _write_presentation_revision_artifact(project_id, blocking=blocking, stage="presentation_asset_reconciliation")
+        return _ProductionMediaFinalization(state="blocked", reconciliation=reconciliation, blocking=blocking)
+
+    state_plan = stage.state_plan if stage else _read_artifact_model(project_id, "learning/learning_state_plan.json", LearningStatePlan)
+    evidence_plan = stage.evidence_plan if stage else _read_artifact_model(project_id, "learning/evidence_plan.json", EvidencePlan)
+    activity_plan = stage.activity_plan if stage else _read_artifact_model(project_id, "learning/activity_plan.json", ActivityPlan)
+    profile = stage.profile if stage else read_model(project_id, "lesson_profile.json", LessonProfile)
+    if not state_plan or not evidence_plan or not activity_plan:
+        blocking = ("Kernel artifacts are missing; media finalization cannot rerun the compatibility contract.",)
+        _remove_media_blocked_artifacts(project_id)
+        _write_presentation_revision_artifact(project_id, blocking=blocking, stage="presentation_asset_reconciliation")
+        return _ProductionMediaFinalization(state="blocked", reconciliation=reconciliation, blocking=blocking)
+
+    canonical = CanonicalPresentationBlueprint.model_validate(canonical_payload)
+    content_plan = PresentationContentPlan.model_validate(content_payload)
+    media_request_plan = PresentationMediaRequestPlan.model_validate(request_payload) if request_payload else None
+    try:
+        legacy, mapping, provenance = write_legacy_compatibility_artifacts(
+            project_id,
+            canonical,
+            content_plan,
+            media_request_plan,
+            allow_planned_media=False,
+            evidence_plan=evidence_plan,
+            activity_plan=activity_plan,
+        )
+    except Exception as exc:
+        from .blueprint_compatibility import PresentationAdapterError
+
+        if not isinstance(exc, PresentationAdapterError):
+            raise
+        blocking = (f"Canonical presentation adapter rejected production mode: {exc}",)
+        _remove_media_blocked_artifacts(project_id)
+        _write_presentation_revision_artifact(project_id, blocking=list(blocking), stage="legacy_adapter")
+        return _ProductionMediaFinalization(state="blocked", reconciliation=reconciliation, blocking=blocking)
+    teacher_payload = read_json(project_id, "presentation/presentation_teacher_plan.json")
+    teacher_plan = PresentationTeacherPlan.model_validate(teacher_payload) if teacher_payload else None
+    if legacy is None or mapping.state == "blocked" or not teacher_plan or teacher_plan.state == "blocked":
+        blocking = tuple(
+            [*mapping.blocking, *(teacher_plan.blocking if teacher_plan else ["Teacher channel plan is missing."])]
+            or ["Canonical presentation could not be finalized through the legacy adapter."]
+        )
+        _remove_media_blocked_artifacts(project_id)
+        _write_presentation_revision_artifact(project_id, blocking=blocking, stage="legacy_adapter")
+        return _ProductionMediaFinalization(
+            state="blocked", reconciliation=reconciliation, mapping=mapping, provenance=provenance,
+            teacher_plan=teacher_plan, blocking=blocking,
+        )
+
+    learner_level = (
+        str(stage.difficulty.estimated_level)
+        if stage and hasattr(stage.difficulty, "estimated_level")
+        else str(getattr(profile, "learner_level", "zero_beginner") if profile else state_plan.learner_level)
+    )
+    binding_plan = write_presentation_bindings(
+        project_id, legacy, evidence_plan, activity_plan, state_plan, learner_level, mapping,
+    )
+    alignment = stage.alignment if stage else EvidenceAlignmentReport.model_validate(
+        read_json(project_id, "quality/evidence_alignment_report.json") or {}
+    )
+    readiness = write_presentation_readiness(
+        project_id, legacy, evidence_plan, activity_plan, binding_plan, alignment,
+        binding_strategy="abstract",
+    )
+    if binding_plan.state == "blocked" or readiness.state == "blocked":
+        blocking = tuple([*binding_plan.blocking, *readiness.blocking])
+        _remove_media_blocked_artifacts(project_id)
+        _write_presentation_revision_artifact(project_id, blocking=blocking, stage="presentation_readiness")
+        return _ProductionMediaFinalization(
+            state="blocked", reconciliation=reconciliation, mapping=mapping, provenance=provenance,
+            teacher_plan=teacher_plan, binding_plan=binding_plan, readiness=readiness, blocking=blocking,
+        )
+    return _ProductionMediaFinalization(
+        state="pass", reconciliation=reconciliation, legacy=legacy, mapping=mapping,
+        provenance=provenance, teacher_plan=teacher_plan, binding_plan=binding_plan,
+        readiness=readiness,
+    )
+
+
+def _remove_media_blocked_artifacts(project_id: str) -> None:
+    _remove_project_artifacts(project_id, (
+        "blueprints/lesson_blueprint.json",
+        "blueprints/interaction_plan.json",
+        "blueprints/media_plan.json",
+        "presentation/legacy_component_mapping.json",
+        "presentation/legacy_blueprint_provenance.json",
+        "presentation/presentation_teacher_plan.json",
+        "presentation/activity_bindings.json",
+        "presentation/binding_quality_report.json",
+        "quality/presentation_readiness_report.json",
+    ))
+
+
+def _read_artifact_model(project_id: str, path: str, model_type):
+    payload = read_json(project_id, path)
+    return model_type.model_validate(payload) if isinstance(payload, dict) else None
 
 
 def _build_bindings_from_canonical_mapping(
@@ -559,9 +735,15 @@ def _build_bindings_from_canonical_mapping(
     activities = {activity.activity_id: activity for activity in activity_plan.activities}
     evidence = {item.evidence_id: item for item in evidence_plan.evidence_specs}
     bindings: list[PresentationBinding] = []
+    blocking: list[str] = []
     for mapping in mapping_plan.mappings:
         activity = activities.get(mapping.activity_id)
         if activity is None:
+            continue
+        if mapping.legacy_slide_id is None:
+            blocking.append(
+                f"Canonical mapping '{mapping.binding_id}' has no legacy slide target; no final slide_id=0 placeholder is allowed."
+            )
             continue
         teacher_only = not mapping.learner_visible
         modes = set(activity.allowed_presentation_modes or [])
@@ -580,7 +762,7 @@ def _build_bindings_from_canonical_mapping(
                 binding_id=f"{mapping.binding_id}_{evidence_id}",
                 activity_id=mapping.activity_id,
                 evidence_id=evidence_id,
-                slide_id=mapping.legacy_slide_id or 0,
+                slide_id=mapping.legacy_slide_id,
                 component_id=mapping.legacy_component_id,
                 presentation_modes=sorted(modes),
                 binding_confidence=1.0,
@@ -589,7 +771,7 @@ def _build_bindings_from_canonical_mapping(
             ))
     return check_activity_bindings(
         blueprint, evidence_plan, activity_plan, state_plan,
-        PresentationBindingPlan(bindings=bindings), learner_level,
+        PresentationBindingPlan(bindings=bindings, blocking=blocking), learner_level,
     )
 
 
@@ -698,6 +880,32 @@ def _compile_blueprint_stage(project_id: str, settings: ProviderSettings) -> _Bl
         _write_presentation_revision_artifact(project_id, blocking=blocking, stage="canonical_presentation")
         return _BlueprintStage(**base, abstract_bindings=abstract_bindings, blocked=True)
 
+    teacher_plan = write_presentation_teacher_plan(
+        project_id, canonical, evidence_plan, activity_plan,
+    )
+    from .presentation_eligibility import evaluate_production_presentation_eligibility
+
+    eligibility = evaluate_production_presentation_eligibility(
+        state_plan, evidence_plan, activity_plan, canonical, teacher_plan, candidates,
+    )
+    write_json(
+        project_id,
+        "quality/production_presentation_eligibility_report.json",
+        eligibility.model_dump(mode="json", by_alias=True),
+    )
+    if eligibility.state == "blocked":
+        _write_presentation_revision_artifact(
+            project_id, blocking=eligibility.blocking, stage="production_presentation_eligibility",
+        )
+        return _BlueprintStage(
+            **base,
+            abstract_bindings=abstract_bindings,
+            canonical=canonical,
+            teacher_plan=teacher_plan,
+            eligibility=eligibility,
+            blocked=True,
+        )
+
     content_plan, content_report, canonical = write_presentation_content_artifacts(
         project_id,
         state_plan,
@@ -730,12 +938,46 @@ def _compile_blueprint_stage(project_id: str, settings: ProviderSettings) -> _Bl
         canonical.model_dump(mode="json", by_alias=True),
     )
 
-    legacy, mapping, provenance = write_legacy_compatibility_artifacts(
-        project_id,
-        canonical,
-        content_plan,
-        media_request_plan,
-        allow_planned_media=True,
+    try:
+        legacy, mapping, provenance = write_legacy_compatibility_artifacts(
+            project_id,
+            canonical,
+            content_plan,
+            media_request_plan,
+            allow_planned_media=True,
+            evidence_plan=evidence_plan,
+            activity_plan=activity_plan,
+        )
+    except Exception as exc:
+        from .blueprint_compatibility import PresentationAdapterError
+
+        if not isinstance(exc, PresentationAdapterError):
+            raise
+        blocking = (f"Canonical presentation adapter rejected production mode: {exc}",)
+        eligibility.state = "blocked"
+        if "PRODUCTION_PRESENTATION_MODE_UNSUPPORTED" not in eligibility.error_codes:
+            eligibility.error_codes.append("PRODUCTION_PRESENTATION_MODE_UNSUPPORTED")
+        eligibility.blocking.extend(item for item in blocking if item not in eligibility.blocking)
+        write_json(
+            project_id,
+            "quality/production_presentation_eligibility_report.json",
+            eligibility.model_dump(mode="json", by_alias=True),
+        )
+        _write_presentation_revision_artifact(project_id, blocking=list(blocking), stage="legacy_adapter")
+        return _BlueprintStage(
+            **base,
+            abstract_bindings=abstract_bindings,
+            canonical=canonical,
+            content_plan=content_plan,
+            media_request_plan=media_request_plan,
+            teacher_plan=teacher_plan,
+            eligibility=eligibility,
+            blocked=True,
+        )
+    teacher_payload = read_json(project_id, "presentation/presentation_teacher_plan.json")
+    resolved_teacher_plan = (
+        PresentationTeacherPlan.model_validate(teacher_payload)
+        if teacher_payload else teacher_plan
     )
     if legacy is None or mapping.state == "blocked":
         blocking = mapping.blocking or ["Canonical presentation could not be mapped to the legacy renderer contract."]
@@ -748,6 +990,8 @@ def _compile_blueprint_stage(project_id: str, settings: ProviderSettings) -> _Bl
             media_request_plan=media_request_plan,
             mapping=mapping,
             provenance=provenance,
+            teacher_plan=resolved_teacher_plan,
+            eligibility=eligibility,
             blocked=True,
         )
 
@@ -773,6 +1017,8 @@ def _compile_blueprint_stage(project_id: str, settings: ProviderSettings) -> _Bl
             provenance=provenance,
             binding_plan=binding_plan,
             readiness=readiness,
+            teacher_plan=resolved_teacher_plan,
+            eligibility=eligibility,
             blocked=True,
         )
 
@@ -788,6 +1034,8 @@ def _compile_blueprint_stage(project_id: str, settings: ProviderSettings) -> _Bl
         provenance=provenance,
         binding_plan=binding_plan,
         readiness=readiness,
+        teacher_plan=resolved_teacher_plan,
+        eligibility=eligibility,
     )
 
 
@@ -904,73 +1152,10 @@ def run_full_pipeline(
         preserve_media_origin_trace=True,
         strict_provider=True,
     )
-    write_model(project_id, "asset_manifest.json", manifest)
-    from .presentation_media_requests import run_presentation_media_asset_linkage
-    from .presentation_asset_reconciliation import run_post_media_presentation_reconciliation
-
-    run_presentation_media_asset_linkage(project_id, manifest)
-    reconciliation = run_post_media_presentation_reconciliation(project_id, manifest)
-    if reconciliation.state == "blocked":
-        _remove_project_artifacts(project_id, (
-            "blueprints/lesson_blueprint.json",
-            "blueprints/interaction_plan.json",
-            "blueprints/media_plan.json",
-            "presentation/legacy_component_mapping.json",
-            "presentation/legacy_blueprint_provenance.json",
-            "presentation/activity_bindings.json",
-            "presentation/binding_quality_report.json",
-            "quality/presentation_readiness_report.json",
-        ))
-        _write_presentation_revision_artifact(
-            project_id,
-            blocking=reconciliation.blocking,
-            stage="presentation_asset_reconciliation",
-        )
+    finalization = finalize_production_media_contract(project_id, manifest, stage=stage)
+    if finalization.state == "blocked" or finalization.legacy is None:
         return get_project_state(project_id)
-
-    # Reconciliation updates the canonical content references.  Re-run only
-    # the deterministic adapter and its trace, never the source-to-slides path.
-    canonical_payload = read_json(project_id, "presentation/presentation_blueprint.json")
-    content_payload = read_json(project_id, "presentation/presentation_content_plan.reconciled.json")
-    request_payload = read_json(project_id, "presentation/presentation_media_request_plan.json")
-    if not canonical_payload or not content_payload:
-        _write_presentation_revision_artifact(
-            project_id,
-            blocking=["Reconciled canonical presentation inputs are missing."],
-            stage="presentation_asset_reconciliation",
-        )
-        return get_project_state(project_id)
-    from .models import CanonicalPresentationBlueprint
-
-    canonical = CanonicalPresentationBlueprint.model_validate(canonical_payload)
-    content_plan = PresentationContentPlan.model_validate(content_payload)
-    media_request_plan = PresentationMediaRequestPlan.model_validate(request_payload) if request_payload else None
-    legacy, mapping, provenance = write_legacy_compatibility_artifacts(
-        project_id, canonical, content_plan, media_request_plan,
-    )
-    if legacy is None or mapping.state == "blocked":
-        _write_presentation_revision_artifact(
-            project_id,
-            blocking=mapping.blocking,
-            stage="legacy_adapter",
-        )
-        return get_project_state(project_id)
-
-    learner_level = str(stage.difficulty.estimated_level) if hasattr(stage.difficulty, "estimated_level") else "zero_beginner"
-    binding_plan = write_presentation_bindings(
-        project_id, legacy, stage.evidence_plan, stage.activity_plan, stage.state_plan, learner_level, mapping,
-    )
-    readiness = write_presentation_readiness(
-        project_id, legacy, stage.evidence_plan, stage.activity_plan, binding_plan, stage.alignment,
-        binding_strategy="abstract",
-    )
-    if binding_plan.state == "blocked" or readiness.state == "blocked":
-        _write_presentation_revision_artifact(
-            project_id,
-            blocking=[*binding_plan.blocking, *readiness.blocking],
-            stage="presentation_readiness",
-        )
-        return get_project_state(project_id)
+    legacy = finalization.legacy
 
     if enable_presentation_media_projection_shadow or enable_v2_internal_html_cutover:
         from .presentation_media_projection import run_presentation_media_projection_audit

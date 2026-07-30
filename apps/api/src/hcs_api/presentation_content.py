@@ -59,6 +59,8 @@ def build_presentation_content_plan(
 
     units = canonical_blueprint.presentation_units if canonical_blueprint else _units_from_bindings(binding_plan)
     for unit in units:
+        if getattr(unit, "unit_role", "") == "structural":
+            continue
         item = _content_for_unit(
             unit,
             evidence_by_id,
@@ -125,6 +127,8 @@ def content_item_is_complete(item: PresentationContentItem, *, allow_planned_aud
         )
     if item.presentation_mode == "matching_response":
         return len(item.matching_pairs) >= 2 and _unambiguous_pairs(item.matching_pairs)
+    if item.presentation_mode == "character_formation":
+        return bool(item.prompt and item.display_items)
     return item.complete
 
 
@@ -249,6 +253,10 @@ def _content_for_unit(
         item.prompt = item.prompt or "Practice the approved role-play prompt with a partner."
         item.learner_instructions = _role_play_instructions(activity, item.display_items)
         item.complete = bool(item.prompt and item.learner_instructions and item.display_items)
+    elif unit.presentation_mode == "character_formation":
+        item.prompt = item.prompt or "观察汉字结构并按顺序书写。"
+        item.learner_instructions = ["观察目标汉字。", "按示范顺序练习书写。"]
+        item.complete = bool(item.prompt and item.display_items)
     return item
 
 
@@ -439,6 +447,8 @@ def _instructions_for_mode(mode: str, activity, display_items: list[str]) -> lis
     action = _learner_safe_text(activity.learner_action)
     if mode in {"choice_response", "listening_choice"}:
         return [action or "Choose the approved response."]
+    if mode == "character_formation":
+        return [action or "Observe the target character and practice its formation."]
     if mode == "guided_response":
         return [action or "Respond using the approved target language."]
     if mode == "matching_response":

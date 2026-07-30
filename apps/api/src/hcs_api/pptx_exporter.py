@@ -16,7 +16,7 @@ from pptx.util import Inches, Pt
 from .models import AssetManifest, LessonBlueprint, LessonProfile, QualityReport
 from .pptx_design import PROFILE, RECIPES, profile_for_theme
 from .presentation_theme import presentation_theme_for_project
-from .storage import ensure_project, read_json, read_model, write_json
+from .storage import artifact_fingerprint, ensure_project, read_json, read_model, write_json
 
 
 SUPPORTED_SLIDE_TYPES = {
@@ -63,6 +63,8 @@ def export_editable_pptx(project_id: str, force: bool = False, export_mode: str 
     blueprint = read_model(project_id, "lesson_blueprint.json", LessonBlueprint)
     if not blueprint:
         raise ValueError("Project needs blueprints/lesson_blueprint.json before editable PPTX export")
+    if _is_production_compatibility_blueprint(blueprint):
+        _assert_reconciled_production_contract(project_id)
 
     report = read_model(project_id, "quality_report.json", QualityReport)
     if not report and not force:
@@ -115,6 +117,7 @@ def export_editable_pptx(project_id: str, force: bool = False, export_mode: str 
         evidence_plan=evidence_plan, activity_plan=activity_plan, state_plan=state_plan,
         activity_bindings=activity_bindings,
     )
+    _apply_teacher_plan_notes(deck_plan, _rj(project_id, "presentation/presentation_teacher_plan.json"))
     _wj(project_id, "blueprints/pptx_deck_plan.json", deck_plan.model_dump(mode="json"))
     struct_report = build_pptx_structure_report(deck_plan)
     _wj(project_id, "quality/pptx_structure_report.json", struct_report)
@@ -181,6 +184,54 @@ def export_editable_pptx(project_id: str, force: bool = False, export_mode: str 
         },
     )
     return export_path
+
+
+def _assert_reconciled_production_contract(project_id: str) -> None:
+    required = (
+        "presentation/presentation_content_plan.reconciled.json",
+        "quality/presentation_asset_reconciliation_report.json",
+    )
+    root = ensure_project(project_id)
+    missing = [path for path in required if not (root / path).is_file()]
+    if missing:
+        raise PermissionError(f"Reconciled production artifacts are missing: {', '.join(missing)}")
+    report = read_json(project_id, "quality/presentation_asset_reconciliation_report.json")
+    if not isinstance(report, dict) or report.get("state") == "blocked":
+        raise PermissionError("Presentation asset reconciliation is blocked; PPTX export cannot proceed")
+    provenance = read_json(project_id, "presentation/legacy_blueprint_provenance.json")
+    expected = provenance.get("reconciled_content_fingerprint") if isinstance(provenance, dict) else ""
+    if not expected or artifact_fingerprint(project_id, required[0]) != expected:
+        raise PermissionError("Reconciled presentation provenance is stale; PPTX export cannot proceed")
+
+
+def _is_production_compatibility_blueprint(blueprint: LessonBlueprint) -> bool:
+    return bool(
+        blueprint.artifact_role == "legacy_compatibility"
+        and blueprint.canonical_source_artifact == "presentation/presentation_blueprint.json"
+        and blueprint.provenance_artifact == "presentation/legacy_blueprint_provenance.json"
+    )
+
+
+def _apply_teacher_plan_notes(deck_plan, payload: dict | None) -> None:
+    if not isinstance(payload, dict):
+        return
+    notes_by_slide: dict[int, list[str]] = {}
+    for item in payload.get("items", []):
+        if not isinstance(item, dict) or not item.get("target_legacy_slide_id"):
+            continue
+        slide_id = int(item["target_legacy_slide_id"])
+        notes = notes_by_slide.setdefault(slide_id, [])
+        notes.extend([
+            "Teacher observation:",
+            *[str(value) for value in item.get("observation_instructions", [])],
+            "Success criteria:",
+            *[str(value) for value in item.get("success_criteria", [])],
+            "Fallback/remediation:",
+            *[str(value) for value in item.get("fallback_remediation", [])],
+        ])
+    for slide in deck_plan.slides:
+        if slide.slide_id in notes_by_slide:
+            slide.speaker_notes.extend(notes_by_slide[slide.slide_id])
 
 
 def _new_master_presentation() -> Presentation:

@@ -17,7 +17,16 @@ def build_evidence_plan(
 def _evidence_for_goal(goal: LearningGoal, state_plan: LearningStatePlan, learner_level: str) -> EvidenceSpec:
     evidence_id = f"ev_{goal.goal_id.removeprefix('goal_')}"
     is_beginner = _is_beginner(learner_level)
-    if goal.goal_type == "recognition":
+    route = state_plan.route_hint
+    # Route-specific contracts preserve the learner task selected by the kernel;
+    # they must be decided before the generic skill mapping below.
+    if "role_play" in goal.goal_id:
+        evidence_type, method, mode = "role_play", "learner_response", "teacher"
+    elif "character_formation" in goal.goal_id:
+        evidence_type, method, mode = "deterministic_choice", "learner_response", "deterministic"
+    elif "grammar" in goal.goal_id and route in {"grammar_pattern_lesson", "mixed_lesson"}:
+        evidence_type, method, mode = "constrained_production", "spoken_or_written_response", "teacher"
+    elif goal.goal_type == "recognition":
         evidence_type, method, mode = "deterministic_choice", "learner_response", "deterministic"
     elif goal.goal_type == "understanding":
         evidence_type, method, mode = "deterministic_choice", "scenario_choice", "deterministic"

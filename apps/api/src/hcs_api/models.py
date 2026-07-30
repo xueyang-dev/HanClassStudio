@@ -285,6 +285,7 @@ class LessonSlide(BaseModel):
     content_blocks: list[ContentBlock] = Field(default_factory=list)
     components: list[SlideComponent] = Field(default_factory=list)
     media_requirements: MediaRequirements = Field(default_factory=MediaRequirements)
+    teacher_only: bool = False
 
 
 class LessonBlueprint(BaseModel):
@@ -1655,6 +1656,7 @@ AbstractPresentationMode = Literal[
     "matching_response",
     "guided_response",
     "role_play_response",
+    "character_formation",
     "teacher_observation",
 ]
 
@@ -1668,6 +1670,34 @@ class PresentationTrace(BaseModel):
     binding_id: str
     activity_id: str
     evidence_ids: list[str]
+
+
+class ProductionPresentationEligibilityReport(BaseModel):
+    """Mandatory route/semantic gate before production presentation output."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, serialize_by_alias=True)
+
+    schema_: str = Field(default="hanclassstudio.production_presentation_eligibility.v1", alias="schema")
+    state: QualityState = "pass"
+    route: str = ""
+    route_supported: bool = False
+    goals_covered: bool = False
+    presentation_modes_supported: bool = False
+    structural_roles_complete: bool = False
+    teacher_channel_resolved: bool = False
+    supported_presentation_modes: list[str] = Field(default_factory=list)
+    unsupported_presentation_modes: list[str] = Field(default_factory=list)
+    required_presentation_modes: list[str] = Field(default_factory=list)
+    missing_required_presentation_modes: list[str] = Field(default_factory=list)
+    required_structural_roles: list[str] = Field(default_factory=list)
+    present_structural_roles: list[str] = Field(default_factory=list)
+    missing_structural_roles: list[str] = Field(default_factory=list)
+    goal_findings: list[str] = Field(default_factory=list)
+    teacher_channel_findings: list[str] = Field(default_factory=list)
+    error_codes: list[str] = Field(default_factory=list)
+    blocking: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    source_artifacts: list[str] = Field(default_factory=list)
 
 
 class AbstractPresentationBinding(BaseModel):
@@ -1713,6 +1743,8 @@ class PresentationUnit(BaseModel):
     evidence_ids: list[str]
     content_item_id: str | None = None
     unit_role: str
+    title: str = ""
+    structural_role: str = ""
     learner_channel: list[AbstractLearnerChannel]
     teacher_channel: list[AbstractTeacherChannel]
     presentation_mode: AbstractPresentationMode
@@ -1724,6 +1756,36 @@ class PresentationUnit(BaseModel):
     render_ready: bool
     warnings: list[str]
     trace: PresentationTrace
+
+
+class PresentationTeacherPlanItem(BaseModel):
+    """Teacher-channel delivery contract derived from an approved activity."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, serialize_by_alias=True)
+
+    id: str
+    activity_id: str
+    evidence_ids: list[str] = Field(default_factory=list)
+    observation_instructions: list[str] = Field(default_factory=list)
+    success_criteria: list[str] = Field(default_factory=list)
+    fallback_remediation: list[str] = Field(default_factory=list)
+    target_presentation_unit_id: str
+    target_legacy_slide_id: int | None = None
+    target_legacy_component_id: str | None = None
+    trace: PresentationTrace
+
+
+class PresentationTeacherPlan(BaseModel):
+    """Non-learner-facing teacher delivery plan for observation evidence."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, serialize_by_alias=True)
+
+    schema_: str = Field(default="hanclassstudio.presentation_teacher_plan.v1", alias="schema")
+    state: QualityState = "pass"
+    items: list[PresentationTeacherPlanItem] = Field(default_factory=list)
+    source_artifacts: list[str] = Field(default_factory=list)
+    blocking: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
 
 
 class CanonicalPresentationBlueprint(BaseModel):
@@ -2124,6 +2186,8 @@ class LegacyBlueprintProvenance(BaseModel):
     legacy_blueprint_path: str = "blueprints/lesson_blueprint.json"
     canonical_blueprint_fingerprint: str = ""
     legacy_blueprint_fingerprint: str = ""
+    reconciled_content_plan_path: str = "presentation/presentation_content_plan.reconciled.json"
+    reconciled_content_fingerprint: str = ""
     source_artifacts: list[str] = Field(default_factory=list)
     upstream_artifact_fingerprints: dict[str, str] = Field(default_factory=dict)
     presentation_unit_count: int = 0

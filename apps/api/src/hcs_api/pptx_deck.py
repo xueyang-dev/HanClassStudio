@@ -173,17 +173,43 @@ def _map_slide_to_deck(
         deck.teacher_notes = ["Play audio. Students listen and repeat.", "Practice with a partner."]
         deck.speaker_notes = ["Listen to the dialogue, then practice with your classmate."]
 
+    elif st == "ReadingSlide":
+        texts = [b.text for b in slide.content_blocks[:6] if b.text]
+        character = next(
+            (str(component.data.get("character", "")) for component in slide.components if component.component_type == "CharacterFormation"),
+            "",
+        )
+        deck.traditional_layout = "single_item_focus"
+        deck.main_focus = character or (texts[0] if texts else title or "输入与示范")
+        deck.target_text = "\n".join(texts) if texts else character
+        deck.teacher_notes = ["Model the approved input before the learner activity."]
+        deck.speaker_notes = ["Model the approved input, then check learner understanding."]
+        if character:
+            deck.teacher_notes.append("Demonstrate the approved character formation.")
+            deck.speaker_notes.append(f"Character target: {character}")
+
     elif st == "PracticeSlide":
         component_types = {component.component_type for component in slide.components}
-        deck.traditional_layout = "listen_choose" if "ListenAndChoose" in component_types else "match_pairs"
+        if "ListenAndChoose" in component_types:
+            deck.traditional_layout = "listen_choose"
+        elif "MatchGame" in component_types:
+            deck.traditional_layout = "match_pairs"
+        elif "VocabularyFlipCard" in component_types:
+            deck.traditional_layout = "single_item_focus"
+        else:
+            deck.traditional_layout = "single_item_focus"
         pairs = []
         for c in slide.components:
             for p in c.data.get("pairs", []):
                 pairs.append(f"{p.get('left','')} ↔ {p.get('right','')}")
         deck.main_focus = title
-        deck.target_text = "\n".join(pairs[:6])
-        deck.teacher_notes = ["Matching activity.", "Answer key is in speaker notes."]
-        deck.speaker_notes = ["Answers:"] + pairs
+        block_text = [b.text for b in slide.content_blocks[:6] if b.text]
+        deck.target_text = "\n".join((pairs[:6] or block_text))
+        deck.teacher_notes = ["Present the approved learner activity."]
+        deck.speaker_notes = ["Facilitate the approved learner activity."]
+        if pairs:
+            deck.teacher_notes.append("Answer key is in speaker notes.")
+            deck.speaker_notes.extend(["Answers:", *pairs])
         deck.visual_hint = "match_pairs"
 
     elif st == "SummarySlide":

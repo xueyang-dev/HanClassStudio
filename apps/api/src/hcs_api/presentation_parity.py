@@ -33,6 +33,7 @@ SUPPORTED_MODES = {
     "matching_response",
     "guided_response",
     "role_play_response",
+    "character_formation",
     "teacher_observation",
 }
 KERNEL_OWNED_KEYS = {

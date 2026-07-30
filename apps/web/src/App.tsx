@@ -3154,6 +3154,8 @@ const BACKEND_MESSAGE_KEYS: Array<[RegExp, string]> = [
   [/evidence alignment/i, "status.blocker.evidenceAlignment"],
   [/presentation readiness/i, "status.blocker.readiness"],
   [/presentation binding/i, "status.blocker.binding"],
+  [/production[_ ]presentation[_ ]eligibility|canonical presentation adapter rejected|route .*production support/i, "status.blocker.productionEligibility"],
+  [/post-media presentation reconciliation|presentation[_ ]media[_ ]contract|reconciled presentation|asset reconciliation/i, "status.blocker.reconciliation"],
   [/quality gate/i, "status.blocker.quality"],
   [/credentials or required configuration are missing|configure a bridge token/i, "status.blocker.providerConfig"],
   [/codex agent bridge.*no live agent heartbeat/i, "status.blocker.codexBridgeDisconnected"],

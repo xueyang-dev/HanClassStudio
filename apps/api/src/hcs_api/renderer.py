@@ -24,11 +24,16 @@ def render_lesson(
     typography = resolve_typography(profile.target_language, profile.explanation_language, profile.transliteration_system, profile.interface_language)
     image_by_id = {asset.id: f"../{asset.path}" for asset in manifest.images}
     audio_by_id = {asset.id: f"../{asset.path}" for asset in manifest.audio}
-    slides_html = "\n".join(_render_slide(slide, image_by_id, audio_by_id, render_mode) for slide in blueprint.slides)
+    visible_slides = [
+        slide for slide in blueprint.slides
+        if render_mode == "diagnostic" or not slide.teacher_only
+    ]
+    render_blueprint = blueprint.model_copy(update={"slides": visible_slides})
+    slides_html = "\n".join(_render_slide(slide, image_by_id, audio_by_id, render_mode) for slide in visible_slides)
     is_classroom = render_mode == "classroom"
     filename = output_filename or ("lesson_classroom.html" if is_classroom else "lesson.html")
     body_class = ' class="v2-internal"' if filename == "lesson_v2_internal.html" else ""
-    data_blob = _build_lesson_data_blob(profile, blueprint, report, is_classroom, activity_bindings, render_mode)
+    data_blob = _build_lesson_data_blob(profile, render_blueprint, report, is_classroom, activity_bindings, render_mode)
     title_label = escape(profile.scaffolding_language) if not is_classroom else "辅助语言"
     html = f"""<!doctype html>
 <html lang="zh-Hans">
@@ -45,7 +50,7 @@ def render_lesson(
     <aside class="slide-rail" aria-label="页面目录">
       <div class="rail-brand">HanClassStudio</div>
       <div class="thumb-list">
-        {"".join(f'<button class="thumb" data-jump="{i}" aria-label="前往第 {i + 1} 页"><span>{i + 1}</span>{escape(slide.title)}</button>' for i, slide in enumerate(blueprint.slides))}
+            {"".join(f'<button class="thumb" data-jump="{i}" aria-label="前往第 {i + 1} 页"><span>{i + 1}</span>{escape(slide.title)}</button>' for i, slide in enumerate(visible_slides))}
       </div>
     </aside>
     <main id="slides" class="stage" tabindex="-1">
@@ -66,7 +71,7 @@ def render_lesson(
       </section>
       <footer class="player-nav">
         <button type="button" id="prevBtn" aria-label="上一页">上一页</button>
-        <span id="pageLabel">1 / {len(blueprint.slides)}</span>
+        <span id="pageLabel">1 / {len(visible_slides)}</span>
         <button type="button" id="nextBtn" aria-label="下一页">下一页</button>
       </footer>
     </main>

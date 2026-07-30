@@ -119,6 +119,19 @@ def _capability_for_mode(mode: str, units: list, registry: dict[str, dict[str, A
             mode, unit_ids, "PracticeSlide", None, "approximate", [], [], True, True, True,
             ["PracticeSlide can present the planned role-play prompt but cannot implement role-play interaction."],
         )
+    if mode == "character_formation":
+        content_complete = all(
+            content_by_unit.get(unit.presentation_unit_id)
+            and content_item_is_complete(content_by_unit[unit.presentation_unit_id])
+            for unit in units
+        )
+        return _capability(
+            mode, unit_ids, "ReadingSlide", "CharacterFormation", "exact" if content_complete else "unsupported",
+            registry.get("CharacterFormation", {}).get("requires", []),
+            registry.get("CharacterFormation", {}).get("optional", []), True, True,
+            "CharacterFormation" in RENDERER_COMPONENT_TYPES,
+            [] if content_complete else ["Canonical character units do not carry the required CharacterFormation payload."],
+        )
     component = "ListenAndChoose" if mode == "listening_choice" else "MatchGame"
     content_complete = all(
         content_by_unit.get(unit.presentation_unit_id) and content_item_is_complete(content_by_unit[unit.presentation_unit_id])
@@ -239,7 +252,7 @@ def _check_trace_coverage(
     traces = {
         item.presentation_unit_id
         for item in (mapping.mappings if mapping else [])
-        if item.learner_visible and item.legacy_component_id
+        if item.learner_visible and item.legacy_slide_id is not None
     }
     if not traces:
         traces = {
