@@ -334,7 +334,9 @@ The report state is:
 pass | warning | blocked
 ```
 
-`blocked` prevents normal export. A forced export path exists for demo use, and forced exports are marked in `export_manifest.json`.
+`blocked` prevents every release export. ZIP and PPTX share one Release Quality
+Gate; `force=true` is retained only as a compatibility parameter for projects
+that are already releasable and cannot bypass a blocked production report.
 
 The quality system now includes:
 
@@ -378,4 +380,5 @@ quality/pptx_quality_report.json
 
 The PPTX exporter is deterministic and uses `python-pptx` to generate native editable PowerPoint shapes, text boxes, and image placeholders. It does not convert HTML or SVG snapshots. Interactive components are downgraded into static classroom activity pages so teachers can edit and present them in PowerPoint.
 
-The same quality policy applies: blocked quality prevents normal PPTX export unless `force=true` is explicit and recorded in the manifest.
+The same quality policy applies to PPTX: a blocked production report prevents
+export, even when `force=true` is supplied.

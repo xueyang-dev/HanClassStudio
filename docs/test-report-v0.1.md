@@ -312,7 +312,7 @@ POST /api/projects/{project_id}/export/pptx-editable?force=false
 |---|--------|------|------|
 | Q1 | `pptx_quality_report.json` | ✅ | `quality/` 下生成 |
 | Q2 | `pptx_export_manifest.json` | ✅ | `exports/` 下生成 |
-| Q3 | quality state 集成 | ✅ | `blocked` 状态阻止导出，`force=true` 可绕过 |
+| Q3 | quality state 集成 | ✅ | 历史行为允许 `force=true` 绕过；State–Evidence production cutover 后已取消该绕过 |
 | Q4 | 文件可打开 | ✅ | PowerPoint 已手工验证可正常打开；WPS / Keynote / LibreOffice 待交叉验证 |
 | Q5 | 文件大小 | ✅ | 含嵌入图片时大小合理 |
 | Q6 | Artifact Inspector 展示 | ✅ | 前端面板展示 PPTX 相关制品 |
@@ -332,7 +332,7 @@ POST /api/projects/{project_id}/export/pptx-editable?force=false
 |------|-----------|---------|
 | 项目不存在 | 404 | 自动触发 |
 | 缺少 `lesson_blueprint.json` | 400 | "Project needs blueprints/lesson_blueprint.json before editable PPTX export" |
-| quality state 为 `blocked` 且未传 `force=true` | 409 | "Quality gate is blocked; pass force=true to export editable PPTX anyway" |
+| quality state 为 `blocked`（无论是否传 `force=true`） | 409 | Release Quality Gate blocker |
 | 未运行质量门禁 | 409 | "Run quality gate before editable PPTX export" |
 
 ---

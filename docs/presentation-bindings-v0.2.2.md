@@ -127,11 +127,13 @@ The internal route is disabled by default and uses whole-lesson routing. Its cur
 - `matching_response`
 
 The production adapter matrix is explicit: `choice_response` uses the registered
-`VocabularyFlipCard`, listening/matching use `ListenAndChoose`/`MatchGame`,
+`ChoiceQuestion`, listening/matching use `ListenAndChoose`/`MatchGame`,
 `guided_response` is a static guided page, `role_play_response` is a dialogue
-page, `character_formation` uses `CharacterFormation`, and
-`teacher_observation` is emitted through `presentation_teacher_plan.json` to
-speaker notes or a teacher support slide. Unknown modes are blocked; they are
+page, and `teacher_observation` is emitted through
+`presentation_teacher_plan.json` to speaker notes or a teacher support slide.
+`character_formation` has a compatibility projection to `CharacterFormation`
+but is not production-eligible until source-grounded stroke/structure
+provenance exists. Unknown modes are blocked; they are
 not absorbed by a generic VocabularyFlipCard.
 
 ## Quality And Report Dependency

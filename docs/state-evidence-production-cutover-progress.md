@@ -112,9 +112,11 @@ SourceMaterial
 → EvidencePlan
 → ActivityPlan
 → EvidenceAlignmentGate
+→ AbstractPresentationBindings
+→ canonical presentation skeleton
+→ PresentationTeacherPlan / ProductionPresentationEligibilityGate
 → PresentationContentPlan
 → PresentationMediaRequestPlan
-→ AbstractPresentationBindings
 → CanonicalPresentationBlueprint
 → deterministic LegacyLessonBlueprintAdapter
 → v1 renderer bindings / interaction plan / media plan
@@ -181,20 +183,27 @@ The semantic fixture matrix in
 | `greeting_lesson` | greeting recognition, politeness choice, controlled greeting |
 | `vocabulary_lesson` | core vocabulary recognition and guided use |
 | `dialogue_lesson` | approved dialogue input, response choice, role practice |
-| `character_lesson` | character recognition and `character_formation` |
+| `character_lesson` | character recognition and formation intent; production is blocked pending a source-grounded formation contract |
 | `grammar_pattern_lesson` | approved grammar pattern and guided application |
 | `mixed_lesson` | at least two preserved activity semantics, not a single recognition page |
 
-These routes are currently production-eligible. An unknown route, incomplete
-goal/evidence/activity coverage, missing structural role, or unsupported mode is
-blocked with a stable error code. No route is silently downgraded to a generic
-vocabulary lesson. Route-specific required modes are also enforced: dialogue
-requires role practice, character requires character formation, grammar requires
-guided response, and mixed lessons require at least two preserved learner modes.
-The current blocked set is therefore: unknown routes, any listed route whose
-source-grounded candidates or kernel goal coverage are missing, and any route
-whose canonical mode matrix is incomplete. No route in the six-fixture matrix is
-intentionally blocked when its required source semantics are present.
+The fixtures begin with real `SourceMaterial` text and run source analysis,
+route detection, the kernel, canonical compilation, eligibility, and (when
+eligible) the production adapter. `greeting_lesson`, `vocabulary_lesson`,
+`dialogue_lesson`, `grammar_pattern_lesson`, and `mixed_lesson` are currently
+production-eligible when their source semantics are complete.
+
+`character_lesson` is intentionally blocked with
+`PRODUCTION_CHARACTER_FORMATION_CONTRACT_UNAVAILABLE`. The existing
+`CharacterFormation` compatibility payload does not have source-grounded
+stroke/structure provenance and therefore cannot claim production readiness.
+No legacy Blueprint, media, render, or export is created for that route.
+
+Unknown routes, incomplete Goal/Evidence/Activity coverage, missing structural
+roles, and unsupported modes are likewise blocked with stable error codes. No
+route is silently downgraded to a generic vocabulary lesson. Dialogue requires
+role practice, grammar requires guided response, and mixed lessons require at
+least two preserved learner modes.
 
 ### Canonical → legacy adapter matrix
 
@@ -203,12 +212,12 @@ The production adapter uses one explicit matrix in
 
 | Canonical mode | Legacy projection | Learner-facing title |
 | --- | --- | --- |
-| `choice_response` | registered `VocabularyFlipCard` | 选择练习 |
+| `choice_response` | registered `ChoiceQuestion` | 选择练习 |
 | `listening_choice` | registered `ListenAndChoose` | 听音选择 |
 | `matching_response` | registered `MatchGame` | 匹配练习 |
 | `guided_response` | deterministic static `PracticeSlide` | 引导回应 |
 | `role_play_response` | deterministic `DialogueSlide` | 角色练习 |
-| `character_formation` | registered `CharacterFormation` | 汉字练习 |
+| `character_formation` | registered `CharacterFormation` compatibility projection; production eligibility blocked pending formation provenance | 汉字练习 |
 | `teacher_observation` | teacher support slide / notes | 教师支持 |
 
 Unknown modes raise `PresentationAdapterError` and are converted into a
@@ -242,6 +251,24 @@ request, legacy mapping, provenance, teacher plan, and legacy compatibility
 contract. It also proves that an empty/invalid media manifest blocks both
 entrypoint families before render/export.
 
+### Dialogue state contract and release gate
+
+Route transitions now aggregate evidence by the state they authorize. In a
+dialogue lesson, both dialogue-input understanding and approved-response
+evidence authorize `noticed → understood`; role-play evidence alone authorizes
+`understood → controlled`. Evidence planning resolves `state_from/state_to`
+from the transition that explicitly references that evidence ID, and alignment
+blocks any Goal/Evidence/Transition mismatch.
+
+ZIP and PPTX use the same non-bypassable Release Quality Gate. Core evidence,
+readiness, binding, and courseware quality reports are required. Production
+content, media-request, canonical, eligibility, reconciliation, revision,
+classroom, comprehensibility, off-level, realization, and courseware-review
+reports block release when present with a non-releasable state. The legacy
+`force=true` parameter remains accepted for API compatibility on an already
+releasable project, but it cannot override `blocked`, `failed`, `stale`,
+`running`, or `not_run`.
+
 ### Current boundary and remaining migration
 
 - Production routes use the deterministic State–Evidence compiler and
@@ -257,12 +284,16 @@ entrypoint families before render/export.
 - Real teaching validation remains pending. The main technical debt is richer
   route-specific kernel authoring and a future native renderer contract so the
   compatibility adapter can eventually be retired.
+- Pipeline replacement is still non-atomic: `_compile_blueprint_stage()` clears
+  production artifacts before rebuilding. The staged-run and atomic-promotion
+  design is documented in `docs/rfc-atomic-pipeline-run.md`; this PR does not
+  expand the delete-then-rebuild approach.
 
 ## Verification
 
-- Backend: current full run is `665 passed, 3 skipped` with route semantics,
+- Backend: current full run is `675 passed, 3 skipped` with route semantics,
   teacher-channel, stepwise/full-pipeline, and reconciliation-block tests.
-- `npm test`: passed (`665 passed, 3 skipped`; frontend state contract passed).
+- `npm test`: passed (`675 passed, 3 skipped`; frontend state contract passed).
 - Frontend TypeScript/Vite build (`npm run build:web`): passed.
 - Playwright (`npm run test:e2e`): `14 passed`.
 - Python compileall and `git diff --check`: passed.

@@ -211,7 +211,15 @@ The internal route is disabled by default. Its current whole-lesson allowlist is
 - `listening_choice`
 - `matching_response`
 
-Unsupported or conditional modes must remain isolated from the internal route. The production adapter now has explicit mappings for `choice_response`, `listening_choice`, `matching_response`, `guided_response`, `role_play_response`, `character_formation`, and the teacher channel; unknown modes and semantically incomplete routes are blocked by eligibility rather than downgraded.
+Unsupported or conditional modes must remain isolated from the internal route.
+The production adapter now maps `choice_response` to the registered
+`ChoiceQuestion`; listening/matching map to `ListenAndChoose`/`MatchGame`;
+guided and role-play responses have explicit static/dialogue projections; and
+the teacher channel lands in speaker notes or a teacher-support slide.
+`character_formation` remains compatibility-only and `character_lesson` is
+blocked from production until its source-grounded formation contract exists.
+Unknown modes and semantically incomplete routes are blocked rather than
+downgraded.
 
 ## Next Work
 
