@@ -31,6 +31,7 @@ from hcs_api.parser import parse_pptx
 from hcs_api.pipeline import (
     generate_lesson_blueprint,
     generate_project_media,
+    finalize_production_media_contract,
     render_and_check,
     run_blueprint_stage,
     write_blueprint_artifacts,
@@ -77,6 +78,10 @@ def test_pptx_to_offline_zip(tmp_path: Path, monkeypatch) -> None:
     manifest = generate_placeholder_media(project_root, blueprint)
     write_model(project_id, "asset_manifest.json", manifest)
     write_json(project_id, "assets/data/attribution.json", {"schema": "hanclassstudio.attribution.v1", "items": []})
+    finalization = finalize_production_media_contract(project_id, manifest)
+    assert finalization.state == "pass"
+    blueprint = finalization.legacy
+    assert blueprint is not None
     report = render_and_check(project_id, project_root, profile, blueprint, manifest)
     for relative in (
         "quality/evidence_alignment_report.json",

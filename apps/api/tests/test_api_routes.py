@@ -12,7 +12,7 @@ from pptx import Presentation
 import hcs_api.main as main
 import hcs_api.storage as storage
 from hcs_api.main import app
-from hcs_api.models import AssetCandidate, AssetFile, AssetManifest, ContentBlock, ImageProviderSettings, LLMProviderSettings, LessonBlueprint, LessonProfile, LessonSlide, ProviderSettings, QualityReport, SlideComponent, SourceMaterial
+from hcs_api.models import AssetCandidate, AssetFile, AssetManifest, ContentBlock, ImageProviderSettings, LLMProviderSettings, LessonBlueprint, LessonProfile, LessonSlide, ProviderSettings, QualityReport, SlideComponent, SourceMaterial, SourcePage, TextBlock
 from hcs_api.providers import ProviderError
 from hcs_api.strategist import build_interaction_plan, build_media_plan
 
@@ -22,7 +22,15 @@ def _seed_canonical_project(client: TestClient, project_id: str, title: str = "�
     storage.write_model(
         project_id,
         "source_material.json",
-        SourceMaterial(source_type="pdf", original_filename=f"{project_id}.pdf"),
+        SourceMaterial(
+            source_type="pdf",
+            original_filename=f"{project_id}.pdf",
+            pages=[SourcePage(
+                page_number=1,
+                title="生词 词语 词汇 词卡",
+                text_blocks=[TextBlock(id="fixture", text="你好 你好 nǐ hǎo hello 谢谢 谢谢 xièxie thanks")],
+            )],
+        ),
     )
     storage.write_model(project_id, "lesson_profile.json", LessonProfile(lesson_title=title))
     storage.set_profile_state(project_id, "confirmed")
@@ -795,9 +803,20 @@ def test_media_route_passes_force_regenerate_to_executor(tmp_path, monkeypatch) 
     _seed_canonical_project(client, project_id)
     captured: dict[str, bool] = {}
 
-    def fake_generate(*_args, **kwargs):
+    def fake_generate(_root, blueprint, *_args, **kwargs):
         captured["force_regenerate"] = bool(kwargs.get("force_regenerate"))
-        return AssetManifest()
+        audio = [
+            AssetFile(
+                id=component.data["audio_key"],
+                kind="audio",
+                path=f"assets/audio/{component.data['audio_key']}.wav",
+                text=component.data.get("audio_text", ""),
+            )
+            for slide in blueprint.slides
+            for component in slide.components
+            if component.component_type == "ListenAndChoose" and component.data.get("audio_key")
+        ]
+        return AssetManifest(audio=audio)
 
     monkeypatch.setattr(main, "generate_project_media", fake_generate)
     response = client.post(f"/api/projects/{project_id}/media?force_regenerate=true")
@@ -821,7 +840,17 @@ def test_media_review_api_persists_candidate_decision_and_stales_outputs(tmp_pat
     storage.write_model(
         project_id,
         "asset_manifest.json",
-        AssetManifest(images=[AssetFile(id="hero", kind="image", path="assets/images/hero.svg", candidates=[candidate], review_state="pending_review")]),
+        AssetManifest(
+            images=[AssetFile(id="hero", kind="image", path="assets/images/hero.svg", candidates=[candidate], review_state="pending_review")],
+            audio=[
+                AssetFile(
+                    id=storage.read_json(project_id, "presentation/presentation_media_request_plan.json")["requests"][0]["id"],
+                    kind="audio",
+                    path="assets/audio/media-request.wav",
+                    text="你好",
+                )
+            ],
+        ),
     )
 
     manifest_response = TestClient(app).get(f"/api/projects/{project_id}/media")

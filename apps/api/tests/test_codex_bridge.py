@@ -11,7 +11,7 @@ import hcs_api.main as main
 import hcs_api.storage as storage
 from hcs_api.blueprint_compatibility import _fingerprint
 from hcs_api.main import app
-from hcs_api.models import LessonBlueprint, LessonProfile, LessonSlide, MediaRequirements, SourceMaterial
+from hcs_api.models import LessonBlueprint, LessonProfile, LessonSlide, MediaRequirements, SourceMaterial, SourcePage, TextBlock
 
 
 TOKEN = "codex-bridge-test-token"
@@ -94,6 +94,11 @@ def test_blueprint_job_is_schema_validated_and_consumed_on_retry(tmp_path: Path,
     storage.ensure_project(project_id)
     storage.write_model(project_id, "source_material.json", SourceMaterial(
         original_filename="lesson.pdf", source_type="pdf", title="你好",
+        pages=[SourcePage(
+            page_number=1,
+            title="问候词汇",
+            text_blocks=[TextBlock(id="fixture", text="词汇 你好 您好")],
+        )],
     ))
     storage.write_model(project_id, "lesson_profile.json", LessonProfile(
         lesson_title="你好", learner_level="Beginner", target_audience="Adults",
@@ -117,6 +122,11 @@ def test_image_job_persists_reviewable_generated_candidate(tmp_path: Path, monke
     storage.ensure_project(project_id)
     storage.write_model(project_id, "source_material.json", SourceMaterial(
         original_filename="lesson.pdf", source_type="pdf", title="你好",
+        pages=[SourcePage(
+            page_number=1,
+            title="生词 词语 词汇 词卡",
+            text_blocks=[TextBlock(id="fixture", text="你好 你好 nǐ hǎo hello 谢谢 谢谢 xièxie thanks")],
+        )],
     ))
     storage.write_model(project_id, "lesson_profile.json", LessonProfile(lesson_title="你好"))
     storage.set_profile_state(project_id, "confirmed")

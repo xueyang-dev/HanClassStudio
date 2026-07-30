@@ -31,6 +31,8 @@ from hcs_api.models import (
     ProviderSettings,
     QualityReport,
     SourceMaterial,
+    SourcePage,
+    TextBlock,
 )
 from hcs_api.presentation_blueprint import compile_canonical_presentation
 from hcs_api.renderer import render_lesson
@@ -49,7 +51,15 @@ def _seed_project(project_id: str) -> Path:
     storage.write_model(
         project_id,
         "source_material.json",
-        SourceMaterial(source_type="pdf", original_filename=f"{project_id}.pdf"),
+        SourceMaterial(
+            source_type="pdf",
+            original_filename=f"{project_id}.pdf",
+            pages=[SourcePage(
+                page_number=1,
+                title="混合课：词汇与对话",
+                text_blocks=[TextBlock(id="fixture", text="词汇 你好 谢谢\nA：你好！\nB：谢谢！")],
+            )],
+        ),
     )
     storage.write_model(project_id, "lesson_profile.json", LessonProfile(lesson_title="你好"))
     storage.set_profile_state(project_id, "confirmed")
@@ -84,8 +94,11 @@ def test_full_pipeline_uses_canonical_production_and_never_direct_source_to_slid
         "quality/presentation_content_report.json",
         "quality/presentation_media_request_report.json",
         "quality/presentation_shadow_report.json",
+        "quality/production_presentation_eligibility_report.json",
+        "presentation/presentation_teacher_plan.json",
         "presentation/legacy_component_mapping.json",
         "presentation/legacy_blueprint_provenance.json",
+        "quality/presentation_asset_reconciliation_report.json",
         "blueprints/lesson_blueprint.json",
         "courseware/lesson.html",
     )
@@ -228,6 +241,38 @@ def test_blueprint_api_runs_kernel_and_rejects_legacy_write_path(tmp_path, monke
         f"/api/projects/{project_id}/blueprint",
         json={"lesson_title": "手改", "slides": []},
     ).json()["detail"]["code"] == "legacy_blueprint_read_only"
+
+
+def test_blueprint_api_blocks_ineligible_source_without_shrinkage_or_fallback(tmp_path, monkeypatch) -> None:
+    _configure_runtime(tmp_path, monkeypatch)
+    monkeypatch.setattr(__import__("hcs_api.main", fromlist=["PROJECTS_DIR"]), "PROJECTS_DIR", tmp_path / "runtime" / "projects")
+    project_id = "ineligible-blueprint-api"
+    storage.ensure_project(project_id)
+    storage.write_model(
+        project_id,
+        "source_material.json",
+        SourceMaterial(
+            source_type="pdf",
+            original_filename="unreadable.pdf",
+            pages=[SourcePage(
+                page_number=1,
+                title="普通资料",
+                text_blocks=[TextBlock(id="fixture", text="OCR noise 123 !!!")],
+            )],
+        ),
+    )
+    storage.write_model(project_id, "lesson_profile.json", LessonProfile(lesson_title="普通资料"))
+    storage.set_profile_state(project_id, "confirmed")
+
+    response = TestClient(app).post(f"/api/projects/{project_id}/blueprint")
+
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["code"] == "production_presentation_eligibility_blocked"
+    assert "PRODUCTION_GOAL_COVERAGE_INCOMPLETE" in detail["error_codes"]
+    root = storage.project_dir(project_id)
+    assert not (root / "blueprints/lesson_blueprint.json").exists()
+    assert storage.read_json(project_id, "quality/production_presentation_eligibility_report.json")["state"] == "blocked"
 
 
 def test_stale_state_matrix_invalidates_canonical_and_delivery_downstream(tmp_path, monkeypatch) -> None:

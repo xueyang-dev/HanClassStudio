@@ -303,7 +303,9 @@ def test_phase2b_teacher_content_never_enters_learner_payload() -> None:
     assert report.state in {"pass", "warning"}
     assert content.content_items[0].prompt == ""
     assert content.content_items[0].display_items == []
-    assert adapted.slides == []
+    assert len(adapted.slides) == 1
+    assert adapted.slides[0].teacher_only is True
+    assert adapted.slides[0].title == "教师支持"
     assert "private rubric" not in json.dumps(adapted.model_dump(mode="json")).lower()
 
 
