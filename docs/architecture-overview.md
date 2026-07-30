@@ -2,15 +2,16 @@
 
 HanClassStudio uses an artifact-first, State-first and Evidence-first architecture. The web workbench is a teacher-facing controller; the backend owns project workspaces, canonical artifacts, validation, rendering, quality gates, and export.
 
-The original v0.1 demo proved the local authoring/export loop. Phase 2B established a shadow canonical presentation compiler and Phase 2C established an internal rendered-output validation path. Production renderers and exports still use the legacy LessonBlueprint contract. Real teaching validation has not started.
+The original v0.1 demo proved the local authoring/export loop. The first State–Evidence production cutover now makes the canonical presentation compiler the production authority while retaining the legacy LessonBlueprint only as a deterministic renderer compatibility artifact. Real teaching validation has not started.
 
 Current phase status:
 
 ```text
 Phase 2B: substantially complete
 Phase 2C: internal technical validation complete
+State–Evidence production cutover: first phase complete
 Real teaching validation: not started
-Production v2 cutover: not started
+LLM upstream migration: pending
 ```
 
 The canonical roadmap is [roadmap.md](roadmap.md).
@@ -57,6 +58,7 @@ Source
 → Abstract Presentation Bindings
 → Canonical Presentation Blueprint
 → Legacy LessonBlueprint Adapter
+→ media finalization / reconciliation / readiness
 → Renderers
 → Quality Gates
 → Export
@@ -100,15 +102,16 @@ The v2 canonical path separates four responsibilities:
 
 `presentation/activity_bindings.json` is the v1 legacy production binding. It maps into existing slide/component targets and remains necessary for the current renderer contract, but it is not the future source of pedagogical truth. See [Presentation Contracts and Bindings](presentation-bindings-v0.2.2.md).
 
-## Current Production, Shadow, And Internal Routes
+## Current Production, Diagnostic, And Internal Routes
 
 ```text
-Production: Legacy LessonBlueprint → v1 bindings → existing renderers → public exports
-Shadow v2: Kernel → content/media contracts → abstract bindings → canonical blueprint → shadow adapter → diagnostics
+Production: Kernel → content/media contracts → abstract bindings → canonical blueprint → legacy adapter → media finalization/reconciliation → v1 bindings → existing renderers → public exports
+Compatibility: `blueprints/lesson_blueprint.json`, interaction/media plans, and v1 bindings are deterministic adapter outputs
+Diagnostics: parity, projection, adapter assessment, and shadow reports explain or validate production artifacts
 Internal experiment: eligible whole lesson → v2 readiness → lesson_v2_internal.html → rendered-output review
 ```
 
-The internal route is disabled by default, does not overwrite production output, and currently supports only whole lessons whose learner-facing modes are all `listening_choice` or `matching_response`.
+The internal route is disabled by default, does not overwrite production output, and currently supports only whole lessons whose learner-facing modes are all `listening_choice` or `matching_response`. Its flags do not control whether canonical production artifacts are created.
 
 ## Artifact Ownership Summary
 
@@ -117,8 +120,9 @@ The internal route is disabled by default, does not overwrite production output,
 | Pedagogical authoritative | learning state, evidence, and activity plans | learner assumptions, goals, evidence, activities |
 | Pedagogical gate | evidence alignment report | Goal-Evidence-Activity validity |
 | Canonical presentation | content plan, media request plan, abstract bindings, canonical blueprint | renderer-neutral content and presentation structure |
-| Legacy production compatibility | lesson blueprint, v1 bindings, interaction plan, media plan | current renderer input only |
-| Diagnostic-only | readiness, parity, projection, reconciliation, assessment, cutover, and rendered-output reports | explain and validate a run |
+| Legacy compatibility | lesson blueprint, legacy mapping/provenance, v1 bindings, interaction plan, media plan | deterministic renderer input only |
+| Production presentation gates | content/media-request reports, reconciliation, presentation readiness, and v1 binding quality | block incomplete renderer inputs |
+| Diagnostic-only | shadow, parity, projection, adapter assessment, cutover, and rendered-output reports | explain and validate a run |
 
 ## Lesson Spec And Spec Lock
 
@@ -158,11 +162,13 @@ An external Agent may edit:
 
 - `specs/lesson_spec.md`
 - `specs/spec_lock.json`
-- `blueprints/lesson_blueprint.json`
-- `blueprints/interaction_plan.json`
-- `blueprints/media_plan.json`
+- `learning/learning_state_plan.json`
+- `learning/evidence_plan.json`
+- `learning/activity_plan.json`
 
-HanClassStudio then validates the output, renders `courseware/lesson.html`, runs quality, and exports.
+HanClassStudio then compiles canonical presentation, creates the legacy
+compatibility Blueprint, validates the output, renders `courseware/lesson.html`,
+runs quality, and exports. Legacy Blueprint edits are rejected or marked stale.
 
 The State-Evidence Kernel artifacts are currently generated by HanClassStudio. Agents should inspect them when diagnosing quality failures, but should treat the kernel alignment gate as authoritative unless explicitly working on the kernel generator itself.
 
@@ -328,7 +334,9 @@ The report state is:
 pass | warning | blocked
 ```
 
-`blocked` prevents normal export. A forced export path exists for demo use, and forced exports are marked in `export_manifest.json`.
+`blocked` prevents every release export. ZIP and PPTX share one Release Quality
+Gate; `force=true` is retained only as a compatibility parameter for projects
+that are already releasable and cannot bypass a blocked production report.
 
 The quality system now includes:
 
@@ -372,4 +380,5 @@ quality/pptx_quality_report.json
 
 The PPTX exporter is deterministic and uses `python-pptx` to generate native editable PowerPoint shapes, text boxes, and image placeholders. It does not convert HTML or SVG snapshots. Interactive components are downgraded into static classroom activity pages so teachers can edit and present them in PowerPoint.
 
-The same quality policy applies: blocked quality prevents normal PPTX export unless `force=true` is explicit and recorded in the manifest.
+The same quality policy applies to PPTX: a blocked production report prevents
+export, even when `force=true` is supplied.

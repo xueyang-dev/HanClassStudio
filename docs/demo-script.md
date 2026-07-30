@@ -76,11 +76,13 @@ Click:
 
 Say:
 
-"The export includes the offline courseware, assets, canonical data artifacts, quality report, and export manifest. If quality is blocked, normal export is prevented. Demo force export is explicit and recorded."
+"The export includes the offline courseware, assets, canonical data artifacts,
+quality report, and export manifest. If any production quality report is
+blocked, ZIP and PPTX export are both prevented; the force parameter cannot
+bypass the release gate."
 
 ## 4:20-5:00 Close
 
 Say:
 
 "v0.1 proves the core product loop: teacher confirmation, artifact-first generation, Agent Handoff, quality gate, and offline interactive courseware. The next stage is real provider integration for LLM, image, TTS, OCR, and video, plus richer templates and teacher review workflows."
-

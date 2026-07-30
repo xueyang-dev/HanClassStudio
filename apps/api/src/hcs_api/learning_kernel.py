@@ -23,10 +23,18 @@ def build_learning_state_plan(
         constraints=[f"Use {profile.scaffolding_language} only as support; Chinese remains the target language."],
         risks=["Do not require open production before recognition is established."],
     )
-    if route == "greeting_lesson" or not vocabulary:
+    if route == "greeting_lesson":
         _build_greeting_plan(plan, vocabulary or ["你好", "您好", "你", "您"])
+    elif route == "vocabulary_lesson":
+        _build_vocabulary_plan(plan, vocabulary[:6] or ["你好", "谢谢"])
+    elif route == "dialogue_lesson":
+        _build_dialogue_plan(plan, candidates, vocabulary[:6] or ["你好", "谢谢"])
+    elif route == "character_lesson":
+        _build_character_plan(plan, candidates, vocabulary[:6] or ["你", "好"])
+    elif route == "grammar_pattern_lesson":
+        _build_grammar_plan(plan, candidates, vocabulary[:6] or ["你好", "谢谢"])
     else:
-        _build_recognition_plan(plan, vocabulary[:4])
+        _build_mixed_plan(plan, candidates, vocabulary[:6] or ["你好", "谢谢"])
     return plan
 
 
@@ -84,3 +92,186 @@ def _build_recognition_plan(plan: LearningStatePlan, vocabulary: list[str]) -> N
         LearningTransition(from_state="unseen", to_state="noticed", transition_intent="first_exposure", transition_policy="exposure_only"),
         LearningTransition(from_state="noticed", to_state="recognized", transition_intent="recognition", required_evidence_ids=["ev_recognize"]),
     ]
+
+
+def _set_route_states(plan: LearningStatePlan, target_items: list[str], goals: list[LearningGoal]) -> None:
+    """Keep the kernel compact while giving every route more than one observable step."""
+    plan.states = [
+        LearningState(state_id="unseen", state_type="unseen", target_items=target_items),
+        LearningState(state_id="noticed", state_type="noticed", target_items=target_items, prerequisites=["unseen"]),
+        LearningState(state_id="understood", state_type="understood", target_items=target_items, prerequisites=["noticed"]),
+        LearningState(state_id="controlled", state_type="controlled_production", target_items=target_items, prerequisites=["understood"]),
+    ]
+    plan.learning_goals = goals
+    understood_evidence = [
+        f"ev_{goal.goal_id.removeprefix('goal_')}"
+        for goal in goals
+        if goal.required_state_to_reach == "understood"
+    ]
+    controlled_evidence = [
+        f"ev_{goal.goal_id.removeprefix('goal_')}"
+        for goal in goals
+        if goal.required_state_to_reach == "controlled"
+    ]
+    plan.transitions = [
+        LearningTransition(
+            from_state="unseen",
+            to_state="noticed",
+            transition_intent="first_exposure",
+            transition_policy="exposure_only",
+        ),
+    ]
+    if understood_evidence:
+        plan.transitions.append(LearningTransition(
+            from_state="noticed",
+            to_state="understood",
+            transition_intent="understanding",
+            required_evidence_ids=understood_evidence,
+        ))
+    if controlled_evidence:
+        plan.transitions.append(LearningTransition(
+            from_state="understood",
+            to_state="controlled",
+            transition_intent="controlled_production",
+            required_evidence_ids=controlled_evidence,
+        ))
+
+
+def _build_vocabulary_plan(plan: LearningStatePlan, vocabulary: list[str]) -> None:
+    goals = [
+        _goal(
+            "goal_vocabulary_recognition",
+            "Recognize the core vocabulary for this lesson.",
+            "recognition",
+            vocabulary,
+            "understood",
+        ),
+        _goal(
+            "goal_vocabulary_use",
+            "Use the core vocabulary in a guided response.",
+            "production",
+            vocabulary[:3],
+            "controlled",
+        ),
+    ]
+    _set_route_states(plan, vocabulary, goals)
+
+
+def _build_dialogue_plan(plan: LearningStatePlan, candidates, vocabulary: list[str]) -> None:
+    dialogue = [
+        f"{item.get('speaker', '')}：{item.get('text', '')}".strip("：")
+        for item in candidates.dialogue_candidates
+        if item.get("text")
+    ]
+    dialogue = dialogue[:4] or ["A：你好！", "B：你好！"]
+    goals = [
+        _goal(
+            "goal_dialogue_input",
+            "Follow the approved dialogue input and identify its meaning.",
+            "understanding",
+            dialogue,
+            "understood",
+        ),
+        _goal(
+            "goal_dialogue_response",
+            "Choose an appropriate response from the approved dialogue.",
+            "recognition",
+            vocabulary[:3],
+            "understood",
+        ),
+        _goal(
+            "goal_role_play_dialogue",
+            "Role-play the approved dialogue with a partner.",
+            "communicative",
+            dialogue,
+            "controlled",
+        ),
+    ]
+    _set_route_states(plan, list(dict.fromkeys([*dialogue, *vocabulary])), goals)
+
+
+def _build_character_plan(plan: LearningStatePlan, candidates, vocabulary: list[str]) -> None:
+    characters = candidates.character_candidates or list(dict.fromkeys("".join(vocabulary)))[:6] or ["你", "好"]
+    goals = [
+        _goal(
+            "goal_character_recognition",
+            "Recognize the target Chinese characters and their forms.",
+            "recognition",
+            characters,
+            "understood",
+        ),
+        _goal(
+            "goal_character_formation",
+            "Trace the approved character strokes and formation.",
+            "understanding",
+            characters,
+            "controlled",
+        ),
+    ]
+    _set_route_states(plan, characters, goals)
+
+
+def _build_grammar_plan(plan: LearningStatePlan, candidates, vocabulary: list[str]) -> None:
+    patterns = [item.get("pattern", "") for item in candidates.grammar_candidates if item.get("pattern")]
+    patterns = patterns[:4] or ["approved sentence pattern"]
+    goals = [
+        _goal(
+            "goal_grammar_pattern",
+            f"Identify the approved grammar pattern: {patterns[0]}.",
+            "understanding",
+            patterns,
+            "understood",
+        ),
+        _goal(
+            "goal_apply_grammar_pattern",
+            f"Apply the approved grammar pattern {patterns[0]} in a guided response.",
+            "production",
+            patterns + vocabulary[:2],
+            "controlled",
+        ),
+    ]
+    _set_route_states(plan, list(dict.fromkeys([*patterns, *vocabulary])), goals)
+
+
+def _build_mixed_plan(plan: LearningStatePlan, candidates, vocabulary: list[str]) -> None:
+    goals = [
+        _goal(
+            "goal_mixed_vocabulary",
+            "Recognize the core vocabulary in this mixed lesson.",
+            "recognition",
+            vocabulary,
+            "understood",
+        ),
+    ]
+    if candidates.dialogue_candidates:
+        goals.append(
+            _goal(
+                "goal_role_play_mixed_dialogue",
+                "Use the approved dialogue input in a short role-play.",
+                "communicative",
+                [item.get("text", "") for item in candidates.dialogue_candidates[:4] if item.get("text")] or vocabulary,
+                "controlled",
+            )
+        )
+    elif candidates.grammar_candidates:
+        pattern = candidates.grammar_candidates[0].get("pattern", "approved sentence pattern")
+        goals.append(
+            _goal(
+                "goal_mixed_grammar_pattern",
+                f"Apply the approved grammar pattern {pattern}.",
+                "production",
+                [pattern, *vocabulary[:2]],
+                "controlled",
+            )
+        )
+    else:
+        goals.append(
+            _goal(
+                "goal_mixed_guided_response",
+                "Use the approved vocabulary in a guided response.",
+                "production",
+                vocabulary[:3],
+                "controlled",
+            )
+        )
+    _set_route_states(plan, vocabulary, goals)

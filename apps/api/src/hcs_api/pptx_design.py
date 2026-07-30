@@ -84,6 +84,7 @@ RECIPES = {
     "objectives_cards": LayoutRecipe("objectives", 0.68, 0.7, 1.55, 4),
     "single_item_focus": LayoutRecipe("vocabulary_focus", 0.68, 0.7, 1.5, 6),
     "two_card_contrast": LayoutRecipe("formal_informal_contrast", 0.68, 0.7, 1.55, 2),
+    "choice_question": LayoutRecipe("choice_question", 0.68, 0.7, 1.55, 4),
     "listen_choose": LayoutRecipe("listening_choice", 0.68, 0.7, 1.55, 4),
     "dialogue_bubbles": LayoutRecipe("visual_scene", 0.68, 0.7, 1.45, 4),
     "match_pairs": LayoutRecipe("matching_activity", 0.68, 0.7, 1.55, 6),

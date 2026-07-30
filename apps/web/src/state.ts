@@ -145,7 +145,6 @@ const EDITABLE_ACTIONS = new Set([
   "rerun_ocr",
   "infer_profile",
   "confirm_profile",
-  "edit_blueprint",
   "generate_blueprint",
   "generate_media",
   "review_media",
@@ -206,7 +205,7 @@ export function getNextWorkflowAction(project: ProjectState | null): WorkflowAct
   const priority: Array<[WorkflowStageId, string[]]> = [
     ["profile", ["confirm_profile", "infer_profile"]],
     ["design", ["generate_blueprint", "run_pipeline"]],
-    ["presentation", ["generate_media", "edit_blueprint"]],
+    ["presentation", ["generate_media"]],
     ["quality", ["render", "run_quality"]],
     ["delivery", ["export", "force_export"]],
   ];

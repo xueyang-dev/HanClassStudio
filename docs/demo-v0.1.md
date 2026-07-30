@@ -53,7 +53,7 @@ The v0.1 demo is local-first and portfolio-oriented. It proves the product workf
    - interactive components
 9. Generate an Agent Handoff package.
 10. Show `agent/AGENT_TASK.md` and `agent/AGENT_RULES.md`.
-11. Explain that an external Agent may edit canonical artifacts, then HanClassStudio validates, renders, runs quality, and exports.
+11. Explain that an external Agent may edit upstream State-Evidence artifacts, then HanClassStudio compiles canonical presentation, creates the read-only legacy compatibility Blueprint, validates, renders, runs quality, and exports.
 12. Download the ZIP and open `lesson.html` offline.
 13. Export Editable PPTX and show that it opens as editable classroom slides.
 

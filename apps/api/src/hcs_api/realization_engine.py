@@ -118,6 +118,8 @@ def _safe_activity_type(slide: LessonSlide, policy: ActivityPolicy) -> str:
         ct = c.component_type
         if ct == "VocabularyFlipCard":
             return "choose"
+        if ct == "ChoiceQuestion":
+            return "choose"
         if ct == "ListenAndChoose":
             return "listen_choose"
         if ct == "MatchGame":

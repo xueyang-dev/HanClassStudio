@@ -31,7 +31,7 @@ FORBIDDEN_TASK_LABELS = {
     "Teacher answer", "答案提示", "拖拽组句", "连一连",
     "排序", "判断", "归类", "分类",
 }
-ALLOWED_ACTIVITIES_ZB = {"AudioButton", "VocabularyFlipCard", "ListenAndChoose", "MatchGame"}
+ALLOWED_ACTIVITIES_ZB = {"AudioButton", "VocabularyFlipCard", "ChoiceQuestion", "ListenAndChoose", "MatchGame"}
 
 
 def review_blueprint(

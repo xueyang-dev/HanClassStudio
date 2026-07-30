@@ -15,7 +15,10 @@ from .models import (
 
 
 # High-priority greeting words — these are core for greeting_lesson route
-GREETING_WORDS = {"你好", "您好", "你", "您", "你们", "好", "再见", "谢谢", "不客气", "对不起", "没关系"}
+GREETING_WORDS = {
+    "你好", "您好", "你", "您", "你们", "好", "老师好", "早上好",
+    "再见", "谢谢", "不客气", "对不起", "没关系",
+}
 
 # Stroke/numeral noise — not real vocabulary in teaching context
 STROKE_NOISE = {"一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "横", "竖", "撇", "捺", "点", "提", "折", "钩"}

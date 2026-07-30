@@ -52,7 +52,7 @@
 |---|--------|------|------|
 | 4.1 | Quality state 正确展示（pass / warning / blocked） | ☐ | |
 | 4.2 | `blocked` 状态阻止正常导出 | ☐ | HTML ZIP 和 PPTX 均受约束 |
-| 4.3 | 强制导出路径在 demo 中正常工作 | ☐ | `force=true` |
+| 4.3 | `force=true` 不得绕过 blocked Release Quality Gate | ☐ | ZIP + PPTX |
 | 4.4 | 占位媒体告警正确显示为 `warning` | ☐ | 非阻塞 |
 | 4.5 | PPTX 质量报告在 Artifact Inspector 中可见 | ☐ | `quality/pptx_quality_report.json` |
 | 4.6 | `classroom_quality_report.json` 在流水线中生成 | ☐ | 检查 `quality/` 目录 |
@@ -99,7 +99,7 @@
 | 5.2.13 | `pptx_export_manifest.json` 生成 | ☐ | `exports/` 下 |
 | 5.2.14 | `pptx_quality_report.json` 生成 | ☐ | `quality/` 下 |
 | 5.2.15 | blocked 状态阻止 PPTX 导出 | ☐ | 返回 HTTP 409 |
-| 5.2.16 | `force=true` 绕过 blocked 检查 | ☐ | |
+| 5.2.16 | `force=true` 被 blocked Release Quality Gate 拒绝 | ☐ | |
 | 5.2.17 | Artifact Inspector 展示 PPTX 相关制品 | ☐ | 文件、清单、质量报告 |
 
 ---

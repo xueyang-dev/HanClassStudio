@@ -1,4 +1,4 @@
-"""Shadow-only component-neutral content planning for approved presentation units."""
+"""Component-neutral content planning for approved presentation units."""
 
 from __future__ import annotations
 
@@ -41,8 +41,15 @@ def build_presentation_content_plan(
     canonical_blueprint: CanonicalPresentationBlueprint | None = None,
     language_items: list[LanguageItem] | None = None,
     asset_manifest: AssetManifest | None = None,
+    allow_planned_audio: bool = False,
 ) -> tuple[PresentationContentPlan, PresentationContentReport]:
-    """Project approved artifacts into content; no mode or pedagogy is selected here."""
+    """Project approved artifacts into content; no mode or pedagogy is selected here.
+
+    The production presentation stage runs once before media generation.  That
+    pass may carry deterministic ``planned`` audio references so the media
+    request stage can be compiled before assets exist.  Reconciliation uses the
+    default strict mode and requires an available AssetManifest entry.
+    """
     language_items = language_items or []
     assets = asset_manifest or AssetManifest()
     evidence_by_id = {item.evidence_id: item for item in evidence_plan.evidence_specs}
@@ -52,7 +59,18 @@ def build_presentation_content_plan(
 
     units = canonical_blueprint.presentation_units if canonical_blueprint else _units_from_bindings(binding_plan)
     for unit in units:
-        item = _content_for_unit(unit, evidence_by_id, activity_by_id, binding_by_id, language_items, assets)
+        if getattr(unit, "unit_role", "") == "structural":
+            continue
+        item = _content_for_unit(
+            unit,
+            evidence_by_id,
+            activity_by_id,
+            binding_by_id,
+            language_items,
+            assets,
+            all_evidence=list(evidence_plan.evidence_specs),
+            allow_planned_audio=allow_planned_audio,
+        )
         items.append(item)
 
     plan = PresentationContentPlan(
@@ -62,18 +80,25 @@ def build_presentation_content_plan(
         source_artifacts=list(CONTENT_SOURCE_ARTIFACTS) + (["assets/data/asset_manifest.json"] if asset_manifest else []),
         trace=[item.trace for item in items],
     )
-    report = evaluate_presentation_content_plan(plan)
+    report = evaluate_presentation_content_plan(plan, allow_planned_audio=allow_planned_audio)
     plan.warnings = list(report.warnings)
     return plan, report
 
 
-def evaluate_presentation_content_plan(plan: PresentationContentPlan) -> PresentationContentReport:
+def evaluate_presentation_content_plan(
+    plan: PresentationContentPlan,
+    *,
+    allow_planned_audio: bool = False,
+) -> PresentationContentReport:
     """Evaluate an initial or reconciled plan without regenerating learner content."""
     report = PresentationContentReport(source_artifacts_checked=list(plan.source_artifacts))
     for item in plan.content_items:
-        _record_item(report, item)
+        _record_item(report, item, allow_planned_audio=allow_planned_audio)
     report.items_count = len(plan.content_items)
-    report.complete_items_count = sum(content_item_is_complete(item) for item in plan.content_items)
+    report.complete_items_count = sum(
+        content_item_is_complete(item, allow_planned_audio=allow_planned_audio)
+        for item in plan.content_items
+    )
     report.incomplete_items_count = report.items_count - report.complete_items_count
     expected = {item.presentation_unit_id for item in plan.content_items}
     traced = {item.presentation_unit_id for item in plan.content_items if item.trace.presentation_unit_id == item.presentation_unit_id}
@@ -85,16 +110,25 @@ def evaluate_presentation_content_plan(plan: PresentationContentPlan) -> Present
     return report
 
 
-def content_item_is_complete(item: PresentationContentItem) -> bool:
+def content_item_is_complete(item: PresentationContentItem, *, allow_planned_audio: bool = False) -> bool:
     """Evaluate required payload presence without mutating planned learner content."""
     if item.presentation_mode == "teacher_observation":
         return True
     if item.presentation_mode == "listening_choice":
-        return bool(item.prompt and len(item.options) >= 2 and item.accepted_responses and any(
-            ref.availability == "available" for ref in item.audio_asset_refs
-        ))
+        return bool(
+            item.prompt
+            and len(item.options) >= 2
+            and item.accepted_responses
+            and any(
+                ref.availability == "available"
+                or (allow_planned_audio and ref.availability == "planned")
+                for ref in item.audio_asset_refs
+            )
+        )
     if item.presentation_mode == "matching_response":
         return len(item.matching_pairs) >= 2 and _unambiguous_pairs(item.matching_pairs)
+    if item.presentation_mode == "character_formation":
+        return bool(item.prompt and item.display_items)
     return item.complete
 
 
@@ -140,7 +174,17 @@ def attach_content_references(
     )
 
 
-def _content_for_unit(unit, evidence_by_id, activity_by_id, binding_by_id, language_items, assets) -> PresentationContentItem:
+def _content_for_unit(
+    unit,
+    evidence_by_id,
+    activity_by_id,
+    binding_by_id,
+    language_items,
+    assets,
+    *,
+    all_evidence: list | None = None,
+    allow_planned_audio: bool = False,
+) -> PresentationContentItem:
     warnings: list[str] = []
     evidence = [evidence_by_id.get(evidence_id) for evidence_id in unit.evidence_ids]
     missing_evidence = [evidence_id for evidence_id, spec in zip(unit.evidence_ids, evidence) if spec is None]
@@ -184,9 +228,19 @@ def _content_for_unit(unit, evidence_by_id, activity_by_id, binding_by_id, langu
     item.accepted_responses = accepted
 
     if unit.presentation_mode in {"choice_response", "listening_choice"}:
-        item.options = _choice_options(accepted, evidence, language_items, unit.presentation_unit_id)
+        item.options = _choice_options(
+            accepted,
+            evidence,
+            language_items,
+            unit.presentation_unit_id,
+            all_evidence or evidence,
+        )
         if unit.presentation_mode == "listening_choice":
-            item.audio_asset_refs = _audio_refs(item.display_items, accepted, assets, item.id)
+            item.audio_asset_refs = _audio_refs(
+                item.display_items, accepted, assets, item.id,
+                unit.presentation_unit_id, item.language_items,
+                allow_planned_audio=allow_planned_audio,
+            )
         item.complete = bool(item.prompt and len(item.options) >= 2 and accepted)
         if unit.presentation_mode == "listening_choice":
             item.complete = item.complete and any(ref.availability == "available" for ref in item.audio_asset_refs)
@@ -199,10 +253,19 @@ def _content_for_unit(unit, evidence_by_id, activity_by_id, binding_by_id, langu
         item.prompt = item.prompt or "Practice the approved role-play prompt with a partner."
         item.learner_instructions = _role_play_instructions(activity, item.display_items)
         item.complete = bool(item.prompt and item.learner_instructions and item.display_items)
+    elif unit.presentation_mode == "character_formation":
+        item.prompt = item.prompt or "观察汉字结构并按顺序书写。"
+        item.learner_instructions = ["观察目标汉字。", "按示范顺序练习书写。"]
+        item.complete = bool(item.prompt and item.display_items)
     return item
 
 
-def _record_item(report: PresentationContentReport, item: PresentationContentItem) -> None:
+def _record_item(
+    report: PresentationContentReport,
+    item: PresentationContentItem,
+    *,
+    allow_planned_audio: bool = False,
+) -> None:
     mode = item.presentation_mode
     if mode == "choice_response":
         report.choice_items_count += 1
@@ -221,7 +284,11 @@ def _record_item(report: PresentationContentReport, item: PresentationContentIte
         if not item.accepted_responses:
             report.missing_accepted_responses.append(item.presentation_unit_id)
             _block(report, f"{mode} item '{item.presentation_unit_id}' has no accepted-response projection.")
-    if mode == "listening_choice" and not any(ref.availability == "available" for ref in item.audio_asset_refs):
+    if mode == "listening_choice" and not any(
+        ref.availability == "available"
+        or (allow_planned_audio and ref.availability == "planned")
+        for ref in item.audio_asset_refs
+    ):
         report.missing_audio_assets.append(item.presentation_unit_id)
         _block(report, f"listening_choice item '{item.presentation_unit_id}' has no available audio asset reference.")
     if mode == "matching_response" and (len(item.matching_pairs) < 2 or not _unambiguous_pairs(item.matching_pairs)):
@@ -257,8 +324,8 @@ def _accepted_responses(evidence: list) -> list[AcceptedResponse]:
             values.append((explicit, "evidence.acceptable_response"))
         elif isinstance(explicit, list):
             values.extend((str(value), "evidence.acceptable_response") for value in explicit if value)
-        elif len(spec.target_items) == 1:
-            values.append((spec.target_items[0], "evidence.target_items"))
+        elif spec.target_items:
+            values.extend((value, "evidence.target_items") for value in spec.target_items if value)
     return [
         AcceptedResponse(
             value=value,
@@ -272,9 +339,11 @@ def _accepted_responses(evidence: list) -> list[AcceptedResponse]:
     ]
 
 
-def _choice_options(accepted, evidence, language_items, unit_id: str) -> list[ChoiceOption]:
+def _choice_options(accepted, evidence, language_items, unit_id: str, all_evidence: list) -> list[ChoiceOption]:
     accepted_values = {item.normalized_value for item in accepted}
-    candidates = list(accepted_values) + _target_items(evidence) + [item.target_form for item in language_items if item.target_form]
+    current_targets = set(_target_items(evidence))
+    approved_targets = [value for value in _target_items(all_evidence) if value not in current_targets]
+    candidates = list(accepted_values) + _target_items(evidence) + approved_targets + [item.target_form for item in language_items if item.target_form]
     values = list(dict.fromkeys(value for value in candidates if value))
     return [
         ChoiceOption(
@@ -282,7 +351,13 @@ def _choice_options(accepted, evidence, language_items, unit_id: str) -> list[Ch
             text=value,
             value=value,
             is_accepted=value.strip() in accepted_values,
-            provenance=["evidence.acceptable_response" if value.strip() in accepted_values else "analysis/language_items.json"],
+            provenance=[
+                "evidence.acceptable_response"
+                if value.strip() in accepted_values
+                else "learning/evidence_plan.json"
+                if value in approved_targets
+                else "analysis/language_items.json"
+            ],
         )
         for index, value in enumerate(values[:4], start=1)
     ]
@@ -306,7 +381,16 @@ def _unambiguous_pairs(pairs: list[MatchingPair]) -> bool:
     return len({pair.id for pair in pairs}) == len(pairs) and len({pair.left for pair in pairs}) == len(pairs) and len({pair.right for pair in pairs}) == len(pairs)
 
 
-def _audio_refs(display_items, accepted, assets: AssetManifest, item_id: str) -> list[AssetReference]:
+def _audio_refs(
+    display_items,
+    accepted,
+    assets: AssetManifest,
+    item_id: str,
+    unit_id: str,
+    language_ids: list[str],
+    *,
+    allow_planned_audio: bool = False,
+) -> list[AssetReference]:
     target_values = set(display_items) | {item.normalized_value for item in accepted}
     matches = [asset for asset in assets.audio if asset.text in target_values and asset.path]
     if matches:
@@ -332,6 +416,22 @@ def _audio_refs(display_items, accepted, assets: AssetManifest, item_id: str) ->
             )
             for asset in planned
         ]
+    if allow_planned_audio:
+        from .presentation_media_requests import media_request_id_for_content
+
+        source_text = next((item.normalized_value for item in accepted if item.normalized_value), next(iter(target_values), ""))
+        request_id = media_request_id_for_content(
+            item_id, unit_id, "audio", "listening_prompt", source_text, language_ids,
+        )
+        return [
+            AssetReference(
+                asset_id=request_id,
+                asset_type="audio",
+                path_or_key="",
+                availability="planned",
+                provenance=["presentation/presentation_media_request_plan.json", request_id],
+            )
+        ]
     return [
         AssetReference(
             asset_id="",
@@ -347,6 +447,8 @@ def _instructions_for_mode(mode: str, activity, display_items: list[str]) -> lis
     action = _learner_safe_text(activity.learner_action)
     if mode in {"choice_response", "listening_choice"}:
         return [action or "Choose the approved response."]
+    if mode == "character_formation":
+        return [action or "Observe the target character and practice its formation."]
     if mode == "guided_response":
         return [action or "Respond using the approved target language."]
     if mode == "matching_response":

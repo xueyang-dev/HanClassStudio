@@ -184,7 +184,10 @@ def _run_fixture(tmp_path: Path, monkeypatch, mode: str, suffix: str = "") -> _F
     )
     content_report = evaluate_presentation_content_plan(content)
     canonical = attach_content_references(canonical, content)
-    adapted = adapt_canonical_presentation_blueprint(canonical, content)
+    # This fixture exercises diagnostic parity/trace reports.  Production
+    # adapters deliberately keep the same trace in the separate mapping
+    # artifact instead of embedding it in learner payloads.
+    adapted = adapt_canonical_presentation_blueprint(canonical, content, include_diagnostic_trace=True)
     shadow = shadow.model_copy(update={"compatibility_contract_valid": True})
 
     placeholder = _FixtureRun(
@@ -300,7 +303,9 @@ def test_phase2b_teacher_content_never_enters_learner_payload() -> None:
     assert report.state in {"pass", "warning"}
     assert content.content_items[0].prompt == ""
     assert content.content_items[0].display_items == []
-    assert adapted.slides == []
+    assert len(adapted.slides) == 1
+    assert adapted.slides[0].teacher_only is True
+    assert adapted.slides[0].title == "教师支持"
     assert "private rubric" not in json.dumps(adapted.model_dump(mode="json")).lower()
 
 

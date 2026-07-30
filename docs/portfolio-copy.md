@@ -4,13 +4,13 @@
 
 HanClassStudio 是一个面向国际中文教学的 AI 互动课件生成系统。它不是简单的 PPT 转 HTML 工具，而是把源课件解析为结构化教学 artifacts，再通过 lesson spec、spec lock、组件注册表、质量门禁和离线 HTML runtime，生成可投屏、可互动、可导出的中文课堂课件。
 
-v0.1 版本验证了 demo-ready 闭环：教师上传 PPTX/PDF，确认课程信息，系统生成互动课件蓝图和媒体计划，渲染 slide-based `lesson.html`，运行质量检查，并导出可离线打开的 HTML ZIP 或可编辑课堂展示 PPTX。Phase 2B 建立 State-Evidence Kernel 与 shadow canonical presentation compiler；Phase 2C 完成 disabled-by-default 的内部技术验证。目前生产 HTML/PPTX/ZIP 仍使用 legacy LessonBlueprint 路径，真实教学验证尚未开始。
+v0.1 版本验证了 demo-ready 闭环：教师上传 PPTX/PDF，确认课程信息，系统生成互动课件蓝图和媒体计划，渲染 slide-based `lesson.html`，运行质量检查，并导出可离线打开的 HTML ZIP 或可编辑课堂展示 PPTX。State–Evidence production cutover 现在让 Kernel 和 Canonical Presentation Blueprint 成为生产权威，`LessonBlueprint` 仅由兼容适配器生成。真实教学验证尚未开始。
 
 ## English Project Summary
 
 HanClassStudio is an AI-assisted interactive courseware generation system for international Chinese teaching. It is not a simple PPT-to-HTML converter. It transforms source teaching material into structured lesson artifacts, then uses a lesson spec, spec lock, component registry, quality gate, and offline HTML runtime to produce classroom-ready interactive courseware.
 
-The v0.1 demo proves the end-to-end production loop: upload PPTX/PDF, confirm the course profile, generate structured lesson artifacts, render slide-based `lesson.html`, run quality checks, and export either an offline HTML ZIP or an editable classroom PPTX. Phase 2B adds a State-Evidence Kernel and a shadow canonical presentation compiler; Phase 2C validates a disabled-by-default internal HTML route for listening and matching lessons. Production exports still use the legacy LessonBlueprint contract, and real classroom validation has not started.
+The v0.1 demo proves the end-to-end production loop: upload PPTX/PDF, confirm the course profile, generate structured lesson artifacts, render slide-based `lesson.html`, run quality checks, and export either an offline HTML ZIP or an editable classroom PPTX. The State–Evidence production cutover now makes the Kernel and Canonical Presentation Blueprint authoritative; `LessonBlueprint` is generated only by the deterministic compatibility adapter. Real classroom validation has not started.
 
 ## One-Line Pitch Options
 
@@ -23,7 +23,7 @@ The v0.1 demo proves the end-to-end production loop: upload PPTX/PDF, confirm th
 - Artifact-first workspace under `runtime/projects/<project_id>`.
 - Pedagogical authoritative artifacts: learning state, evidence, and activity plans plus the evidence alignment gate.
 - Canonical v2 presentation artifacts: presentation content, media requests, abstract bindings, and presentation blueprint.
-- Legacy production compatibility artifacts: `lesson_blueprint.json`, v1 activity bindings, interaction plan, and media plan.
+- Legacy compatibility artifacts: `lesson_blueprint.json`, legacy component mapping/provenance, v1 activity bindings, interaction plan, and media plan.
 - Component registry as the single source of truth for supported runtime interactions.
 - Agent Skill Layer through `AGENTS.md`, `skills/hanclassstudio/SKILL.md`, and Agent Handoff files.
 - FastAPI backend with a React workbench frontend.

@@ -167,7 +167,7 @@ def test_compatibility_adapter_preserves_existing_lesson_blueprint_contract() ->
     legacy = adapt_canonical_presentation_blueprint(blueprint)
     assert legacy.lesson_title == "你好"
     assert legacy.slides[0].id == 1
-    assert legacy.model_dump(mode="json")["slides"][0]["layout_variant"] == "canonical_shadow"
+    assert legacy.model_dump(mode="json")["slides"][0]["layout_variant"] == "canonical_compatibility"
 
 
 def test_shadow_legacy_adapter_does_not_select_activities() -> None:

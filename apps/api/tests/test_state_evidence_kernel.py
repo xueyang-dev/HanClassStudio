@@ -128,7 +128,7 @@ def test_pptx_deck_evidence_in_speaker_notes() -> None:
         assert "Activity:" in notes
         assert any("Evidence:" in n for n in s.speaker_notes)
 
-def test_html_lesson_data_has_non_empty_evidence_ids(tmp_path: Path) -> None:
+def test_html_lesson_data_does_not_expose_internal_trace_ids(tmp_path: Path) -> None:
     import json
     from hcs_api.models import QualityReport, AssetManifest
     from hcs_api.renderer import render_lesson
@@ -147,10 +147,10 @@ def test_html_lesson_data_has_non_empty_evidence_ids(tmp_path: Path) -> None:
         for s in data.get("blueprint", {}).get("slides", []):
             for c in s.get("components", []):
                 comp_data = c.get("data", {})
-                if comp_data.get("evidence_id", "") and comp_data.get("binding_id", "") and comp_data.get("activity_id", ""):
+                if any(key in comp_data for key in ("evidence_id", "binding_id", "activity_id", "_shadow_trace")):
                     found = True
-        assert found, "No component has a non-empty evidence_id in lesson-data"
-        assert "binding_id" not in html.replace(data_json, "")
+        assert not found, "Internal trace IDs must stay out of learner-facing lesson-data"
+        assert "data-shadow-" not in html
 
 
 def test_v0_2_1_smoke_learning_state_plan() -> None:
@@ -351,7 +351,7 @@ def test_zero_beginner_sentence_drag_binding_blocks() -> None:
     assert any("unsuitable" in issue for issue in report.blocking)
 
 
-def test_html_lesson_data_uses_binding_not_heuristic(tmp_path: Path) -> None:
+def test_html_lesson_data_uses_no_internal_binding_payload(tmp_path: Path) -> None:
     from hcs_api.models import AssetManifest, PresentationBinding, PresentationBindingPlan, QualityReport
     from hcs_api.renderer import render_lesson
     profile, bp, _sp, _ep, _ap, bindings = _binding_fixture()
@@ -363,8 +363,9 @@ def test_html_lesson_data_uses_binding_not_heuristic(tmp_path: Path) -> None:
     data_json = html.split('id="lesson-data">', 1)[1].split("</script>", 1)[0]
     data = json.loads(data_json)
     component_data = data["blueprint"]["slides"][1]["components"][0]["data"]
-    assert component_data["evidence_id"] == "ev_binding_only"
-    assert component_data["binding_id"] == binding.binding_id
+    assert "evidence_id" not in component_data
+    assert "binding_id" not in component_data
+    assert "activity_id" not in component_data
 
 
 def test_html_and_pptx_consume_same_binding_for_shared_target(tmp_path: Path) -> None:
@@ -385,9 +386,9 @@ def test_html_and_pptx_consume_same_binding_for_shared_target(tmp_path: Path) ->
                     html_binding = component["data"]
     deck = build_pptx_deck_plan(bp, "Chinese", profile.scaffolding_language, "zero_beginner", None, ep, ap, sp, bindings)
     deck_slide = next(slide for slide in deck.slides if slide.slide_id == binding.slide_id)
-    assert html_binding is not None
-    assert html_binding["binding_id"] == deck_slide.binding_id
-    assert html_binding["evidence_id"] == deck_slide.evidence_id
+    assert html_binding is None
+    assert deck_slide.binding_id == binding.binding_id
+    assert deck_slide.evidence_id == binding.evidence_id
 
 
 def test_cover_slide_has_no_binding_by_default() -> None:

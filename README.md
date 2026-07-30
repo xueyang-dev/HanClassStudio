@@ -4,7 +4,7 @@
 
 **AI 辅助语言教学课件生成器 — 面向国际中文教育**
 
-[![测试](https://img.shields.io/badge/tests-498%20passed-brightgreen)](#)
+[![测试](https://img.shields.io/badge/tests-652%20passed-brightgreen)](#)
 [![阶段](https://img.shields.io/badge/phase-2C%20内部验证-yellow)](#)
 [![许可](https://img.shields.io/badge/license-MIT-blue)](#)
 
@@ -29,11 +29,12 @@ HanClassStudio 是一个开源的 AI 辅助互动课件生成系统，专为**�
 ```
 Phase 2B：基本完成
 Phase 2C：内部技术验证完成
+State–Evidence 生产 cutover 第一阶段：完成
 真实教学验证：尚未开始
-生产 v2 cutover：尚未开始
+LLM 上游迁移：待完成
 ```
 
-当前代码库已具备完整的功能流水线：从教材上传、AI 分析、教学内核生成、课件审校、自动修订，到 HTML/PPTX 双端导出和质量门禁。
+当前代码库已具备完整的功能流水线：从教材上传、AI 分析、State–Evidence 教学内核、Canonical Presentation Blueprint、兼容适配器、课件审校，到 HTML/PPTX 双端导出和质量门禁。生产 `LessonBlueprint` 只作为 Renderer 兼容产物生成，不能绕过教学内核。
 
 **下一步优先事项**：进行三节真实中文微课的教师主导 Pilot。浏览器自动化是并行支撑项，不阻塞真实审课。欢迎关注和贡献。
 
@@ -157,7 +158,7 @@ npm run test:api    # 仅后端测试
 npm run build:web   # 前端构建校验
 ```
 
-当前 Phase 2C 门禁：**647 passed，3 skipped**（后端）+ 前端构建/状态契约 + **14 passed** Playwright；大型真实生图生命周期为显式 opt-in。
+当前生产 cutover 门禁：**652 passed，3 skipped**（后端）+ 前端构建/状态契约；大型真实生图生命周期为显式 opt-in。
 
 ---
 

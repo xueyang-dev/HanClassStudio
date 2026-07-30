@@ -98,6 +98,17 @@ def test_opt_in_raster_survives_html_pptx_and_zip(tmp_path: Path, monkeypatch) -
         "presentation/binding_quality_report.json",
     ):
         storage.write_json(project_id, relative, {"state": "pass"})
+    # Standalone raster transport is exercised with a hand-authored renderer
+    # fixture; mark the required production compatibility boundary explicitly.
+    for relative in (
+        "presentation/presentation_blueprint.json",
+        "presentation/presentation_content_plan.json",
+        "presentation/presentation_media_request_plan.json",
+        "presentation/abstract_activity_bindings.json",
+        "presentation/legacy_component_mapping.json",
+        "presentation/legacy_blueprint_provenance.json",
+    ):
+        storage.write_json(project_id, relative, {"state": "pass"})
     html_path = render_lesson(root, profile, blueprint, manifest, QualityReport(state="pass"))
     html = html_path.read_text(encoding="utf-8")
     assert '../assets/images/greeting_scene.png' in html

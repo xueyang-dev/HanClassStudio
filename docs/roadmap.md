@@ -32,8 +32,9 @@ Learning goals do not directly select activities. Goals define evidence; evidenc
 ```text
 Phase 2B: substantially complete
 Phase 2C: internal technical validation complete
+State–Evidence production cutover: first phase complete
 Real teaching validation: not started
-Production v2 cutover: not started
+LLM upstream migration: pending
 ```
 
 What has been demonstrated:
@@ -42,7 +43,12 @@ What has been demonstrated:
 - the v2 presentation contracts can compile to a legacy-compatible render input;
 - `listening_choice` and `matching_response` can enter a disabled-by-default internal HTML route;
 - trace coverage, teacher-channel isolation, deterministic output, and production isolation have automated coverage;
-- existing production HTML, PPTX, ZIP, v1 bindings, and `blueprints/lesson_blueprint.json` remain the default route.
+- production HTML, PPTX, and ZIP now consume a legacy Blueprint produced by the canonical adapter;
+  `blueprints/lesson_blueprint.json` remains only a compatibility artifact.
+- canonical content, media-request, abstract-binding, presentation, mapping, and provenance artifacts
+  are generated on every normal production run, independent of experimental flags.
+- blocked evidence alignment, canonical compilation, adapter mapping, or presentation readiness stops
+  downstream legacy generation, rendering, and normal export.
 
 What has not been demonstrated:
 
@@ -52,6 +58,13 @@ What has not been demonstrated:
 - the rendered lesson meets a high classroom presentation standard;
 - the teacher editing workflow is efficient;
 - visual parity or public v2 export readiness.
+
+Next cutover work:
+
+- move non-deterministic LLM providers upstream to source-grounded analysis and evidence/activity
+  suggestions; they must not return complete production `slides[]` payloads;
+- extend canonical media request planning to source-grounded image requests where provenance exists;
+- run the teacher-led pilot against the production canonical path.
 
 Raster illustration status:
 
@@ -133,18 +146,21 @@ Provider Hub local Runtime status:
 
 These artifacts may reference approved goal, evidence, activity, content, and presentation-unit IDs. They must not contain renderer layout coordinates, font/color choices, or newly invented pedagogy.
 
-### Legacy production compatibility
+### Legacy compatibility
 
 - `blueprints/lesson_blueprint.json`
 - `presentation/activity_bindings.json`
 - `blueprints/interaction_plan.json`
 - `blueprints/media_plan.json`
 
-These remain production inputs during migration. They are not the future source of pedagogical truth.
+These are deterministic adapter outputs and renderer inputs. They are not authoring surfaces or the
+source of pedagogical truth.
 
 ### Diagnostic-only
 
-- presentation readiness, shadow, parity, adapter assessment, content, media request, projection, reconciliation, cutover-readiness, and rendered-output reports;
+- shadow, parity, adapter assessment, projection, reconciliation, cutover-readiness, and rendered-output reports;
+- content and media-request reports are production gate reports for their authoritative canonical artifacts;
+- `quality/presentation_readiness_report.json` and `presentation/binding_quality_report.json` are production readiness gates, not diagnostics;
 - `presentation/legacy_blueprint_from_v2.shadow.json`;
 - `presentation/presentation_media_projection_links.shadow.json`;
 - `presentation/legacy_component_mapping.shadow.json`;
@@ -158,14 +174,17 @@ Diagnostic artifacts explain or validate a run. They do not own learning goals, 
 ### Production
 
 ```text
-Legacy LessonBlueprint
+State-Evidence kernel
+→ canonical content/media/binding/presentation artifacts
+→ legacy mapping/provenance
+→ adapter-generated Legacy LessonBlueprint
 → v1 Presentation Bindings
 → production readiness and quality gates
 → existing HTML/PPTX renderers
 → existing exports
 ```
 
-### Shadow v2
+### Diagnostic v2
 
 ```text
 State / Evidence / Activity / Language
@@ -173,7 +192,7 @@ State / Evidence / Activity / Language
 → Media Requests and reconciliation
 → Abstract Bindings
 → Canonical Presentation Blueprint
-→ shadow Legacy Adapter
+→ diagnostic compatibility adapter
 → parity and capability diagnostics
 ```
 
@@ -192,16 +211,26 @@ The internal route is disabled by default. Its current whole-lesson allowlist is
 - `listening_choice`
 - `matching_response`
 
-Unsupported or conditional modes must remain isolated from the internal route. `choice_response` still lacks a native generic scored-choice component. Guided response, role play, and a production teacher channel are not cutover-ready.
+Unsupported or conditional modes must remain isolated from the internal route.
+The production adapter now maps `choice_response` to the registered
+`ChoiceQuestion`; listening/matching map to `ListenAndChoose`/`MatchGame`;
+guided and role-play responses have explicit static/dialogue projections; and
+the teacher channel lands in speaker notes or a teacher-support slide.
+`character_formation` remains compatibility-only and `character_lesson` is
+blocked from production until its source-grounded formation contract exists.
+Unknown modes and semantically incomplete routes are blocked rather than
+downgraded.
 
 ## Next Work
 
-### PR 3 — Documentation convergence
+### Next — Documentation convergence and provider migration
 
 - align the white paper, README, architecture documents, roadmap, portfolio copy, and Agent Skill;
-- document production, shadow, and internal-experiment routes;
+- document production, diagnostic, and internal-experiment routes;
 - publish the artifact ownership matrix and report dependency order;
-- remove claims that v1 bindings or `lesson_blueprint.json` are the future pedagogical authority.
+- remove claims that v1 bindings or `lesson_blueprint.json` are the pedagogical authority;
+- migrate non-deterministic LLM providers from complete Slides output to upstream
+  source-grounded learning-design suggestions.
 
 ### PR 4 — Real lesson pilot
 

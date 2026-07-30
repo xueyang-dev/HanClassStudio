@@ -144,13 +144,13 @@ def _estimate_duration(source: SourceMaterial) -> str:
     return f"{estimated} minutes"
 
 
-def build_blueprint(
+def build_legacy_diagnostic_blueprint(
     source: SourceMaterial,
     profile: LessonProfile,
     candidates: TeachingCandidates | None = None,
     language_items: list | None = None,
 ) -> LessonBlueprint:
-    """Build lesson blueprint from source material and optional teaching candidates."""
+    """Build a direct Source-to-Slides fixture for diagnostics and regression only."""
     from .analysis import extract_candidates
 
     if candidates is None:
@@ -207,7 +207,18 @@ def build_blueprint(
         grammar_points=grammar_points,
         slides=slides,
         route_hint=route,
+        artifact_role="legacy_diagnostic",
     )
+
+
+def build_blueprint(
+    source: SourceMaterial,
+    profile: LessonProfile,
+    candidates: TeachingCandidates | None = None,
+    language_items: list | None = None,
+) -> LessonBlueprint:
+    """Compatibility alias for the explicit legacy diagnostic builder."""
+    return build_legacy_diagnostic_blueprint(source, profile, candidates, language_items)
 
 
 # ── Objective building ──

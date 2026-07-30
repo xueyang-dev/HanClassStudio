@@ -65,7 +65,6 @@
 - Upload fails: use a small PPTX fixture and retry.
 - Preview stale: click render again or refresh the iframe.
 - Quality blocked: show it as a feature, then fix the blueprint or use a known-good sample.
-- Export disabled: check quality state and use force export only if the demo explicitly explains it.
+- Export disabled: inspect and resolve the blocking production report; force export cannot bypass the release gate.
 - Agent validation blocked: show readable blocking messages, then fix the named artifact.
 - Browser UI too small: increase zoom to 110% before recording.
-

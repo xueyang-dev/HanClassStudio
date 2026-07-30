@@ -82,7 +82,7 @@ def check_presentation_readiness(
             if not slide:
                 _invalid(report, f"Binding '{binding.binding_id}' references unknown slide '{binding.slide_id}'.")
                 continue
-            if binding.component_id and not any(item.id == binding.component_id for item in slide.components):
+            if slide and binding.component_id and not any(item.id == binding.component_id for item in slide.components):
                 _invalid(
                     report,
                     f"Binding '{binding.binding_id}' references unknown component '{binding.component_id}' on slide '{binding.slide_id}'.",

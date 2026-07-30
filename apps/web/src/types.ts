@@ -30,6 +30,8 @@ export interface ProviderDefinition {
   available: boolean;
   experimental: boolean;
   unavailable_reason?: string | null;
+  production_ready?: boolean;
+  production_unavailable_reason?: string | null;
   official_homepage_url?: string | null;
   api_signup_url?: string | null;
   api_docs_url?: string | null;

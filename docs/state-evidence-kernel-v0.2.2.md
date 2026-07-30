@@ -5,7 +5,7 @@
 **定位：HanClassStudio State-Evidence Kernel 架构文档**  
 **适用范围：语言教学课件生成、HTML 互动课件、Traditional PPTX 课件、教师备注与审校工作流**
 
-**当前阶段：Phase 2B 基本完成；Phase 2C 完成内部技术验证；真实教学验证与生产 v2 cutover 尚未开始。**
+**当前阶段：Phase 2B 基本完成；Phase 2C 完成内部技术验证；State–Evidence 生产 cutover 第一阶段完成；真实教学验证尚未开始。**
 
 ---
 
@@ -194,8 +194,10 @@ Unseen → Noticed → Recognized → Understood → Controlled Production → C
 | Pedagogical authoritative | `learning/learning_state_plan.json`, `learning/evidence_plan.json`, `learning/activity_plan.json` | 学习状态、目标、证据、活动 |
 | Pedagogical gate | `quality/evidence_alignment_report.json` | Goal-Evidence-Activity 对齐判断 |
 | Canonical presentation | `presentation/presentation_content_plan.json`, `presentation/presentation_media_request_plan.json`, `presentation/abstract_activity_bindings.json`, `presentation/presentation_blueprint.json` | 内容载荷、媒体需求、抽象映射、呈现顺序 |
-| Legacy production compatibility | `blueprints/lesson_blueprint.json`, `presentation/activity_bindings.json`, `blueprints/interaction_plan.json`, `blueprints/media_plan.json` | 当前生产 renderer 输入，不拥有未来教学真相 |
-| Diagnostic-only | readiness、parity、projection、reconciliation、assessment、cutover、rendered-output reports 与 shadow adapter 输出 | 解释和验证运行，不创建教学决策 |
+| Legacy compatibility | `blueprints/lesson_blueprint.json`, `presentation/legacy_component_mapping.json`, `presentation/legacy_blueprint_provenance.json`, `presentation/activity_bindings.json`, `blueprints/interaction_plan.json`, `blueprints/media_plan.json` | Canonical adapter 生成的 renderer 输入，不拥有教学真相 |
+| Production presentation gates | `quality/presentation_content_report.json`, `quality/presentation_media_request_report.json`, `quality/presentation_asset_reconciliation_report.json`, `quality/presentation_readiness_report.json`, `presentation/binding_quality_report.json`, `quality/production_presentation_eligibility_report.json` | 阻断不完整或语义不合格的 canonical/legacy 呈现进入 renderer |
+| Production teacher channel | `presentation/presentation_teacher_plan.json` | 将教师观察证据确定性落到 speaker notes 或 teacher support slide |
+| Diagnostic-only | shadow、parity、projection、assessment、cutover、rendered-output reports 与 shadow adapter 输出 | 解释和验证运行，不创建教学决策 |
 
 ---
 
@@ -226,13 +228,14 @@ Source / learner / language analysis
 → presentation/presentation_media_request_plan.json
 → presentation/abstract_activity_bindings.json
 → presentation/presentation_blueprint.json
+→ media finalization / reconciliation / readiness
 → Legacy LessonBlueprint Adapter
 → renderer
 → rendered-output quality
 → export
 ```
 
-`lesson_blueprint.json` 当前仍是生产 renderer 的 legacy compatibility contract，但不再承担教学目标、证据或活动定义职责。生产链路尚未切换；v2 canonical 路径仍是 shadow/internal-only。
+`lesson_blueprint.json` 当前仍是生产 renderer 的 legacy compatibility contract，但不再承担教学目标、证据或活动定义职责。生产链路已切换到上面的 canonical 路径；reconciliation 是生产收口门禁，parity、projection 和其他 shadow 报告只做诊断与验证。
 
 ### Review Agent 扩展
 

@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from .blueprint_compatibility import adapt_canonical_presentation_blueprint
+from .blueprint_compatibility import adapt_canonical_presentation_blueprint, build_legacy_component_mapping
 from .components import load_component_registry
 from .presentation_content import content_item_is_complete
 from .models import (
@@ -35,6 +35,7 @@ RENDERER_COMPONENT_TYPES = {
     "AudioButton",
     "VocabularyFlipCard",
     "SentenceDragBuilder",
+    "ChoiceQuestion",
     "ListenAndChoose",
     "MatchGame",
     "CharacterFormation",
@@ -74,8 +75,9 @@ def run_presentation_adapter_assessment(
         _increment(report, capability.mapping_quality, count)
         _assess_capability(report, capability, canonical, content_plan)
 
-    _check_trace_coverage(report, canonical, adapted)
-    _check_teacher_safety(report, canonical, adapted)
+    mapping = build_legacy_component_mapping(canonical, adapted, content_plan)
+    _check_trace_coverage(report, canonical, adapted, mapping)
+    _check_teacher_safety(report, canonical, adapted, mapping)
     _warn(report, "Visual parity is not checked by this render-input capability assessment.")
     report.notes.extend([
         "Assessment uses registry-required field checks only; component quality rules are not a centralized schema.",
@@ -101,12 +103,17 @@ def _capability_for_mode(mode: str, units: list, registry: dict[str, dict[str, A
     if mode == "teacher_observation":
         return _capability(mode, unit_ids, "PracticeSlide", None, "teacher_only", [], [], True, False, True)
     if mode == "choice_response":
+        content_complete = all(
+            content_by_unit.get(unit.presentation_unit_id)
+            and content_item_is_complete(content_by_unit[unit.presentation_unit_id])
+            for unit in units
+        )
         return _capability(
-            mode, unit_ids, "PracticeSlide", "VocabularyFlipCard", "fallback",
-            registry.get("VocabularyFlipCard", {}).get("requires", []),
-            registry.get("VocabularyFlipCard", {}).get("optional", []), True, True,
-            "VocabularyFlipCard" in RENDERER_COMPONENT_TYPES,
-            ["No registered generic choice component exists; VocabularyFlipCard preserves learner content and trace, not choice scoring."],
+            mode, unit_ids, "PracticeSlide", "ChoiceQuestion", "exact" if content_complete else "unsupported",
+            registry.get("ChoiceQuestion", {}).get("requires", []),
+            registry.get("ChoiceQuestion", {}).get("optional", []), True, True,
+            "ChoiceQuestion" in RENDERER_COMPONENT_TYPES,
+            [] if content_complete else ["Canonical choice units do not carry the required ChoiceQuestion payload."],
         )
     if mode == "guided_response":
         return _capability(
@@ -117,6 +124,19 @@ def _capability_for_mode(mode: str, units: list, registry: dict[str, dict[str, A
         return _capability(
             mode, unit_ids, "PracticeSlide", None, "approximate", [], [], True, True, True,
             ["PracticeSlide can present the planned role-play prompt but cannot implement role-play interaction."],
+        )
+    if mode == "character_formation":
+        content_complete = all(
+            content_by_unit.get(unit.presentation_unit_id)
+            and content_item_is_complete(content_by_unit[unit.presentation_unit_id])
+            for unit in units
+        )
+        return _capability(
+            mode, unit_ids, "ReadingSlide", "CharacterFormation", "exact" if content_complete else "unsupported",
+            registry.get("CharacterFormation", {}).get("requires", []),
+            registry.get("CharacterFormation", {}).get("optional", []), True, True,
+            "CharacterFormation" in RENDERER_COMPONENT_TYPES,
+            [] if content_complete else ["Canonical character units do not carry the required CharacterFormation payload."],
         )
     component = "ListenAndChoose" if mode == "listening_choice" else "MatchGame"
     content_complete = all(
@@ -211,6 +231,12 @@ def _safe_payload(component_type: str | None, unit, content_item) -> dict[str, A
             "audio_key": audio.asset_id if audio else "",
             "_shadow_trace": unit.trace.model_dump(mode="json"),
         }
+    if component_type == "ChoiceQuestion" and content_item:
+        return {
+            "choices": [item.text for item in content_item.options],
+            "answer": content_item.accepted_responses[0].normalized_value if content_item.accepted_responses else "",
+            "_shadow_trace": unit.trace.model_dump(mode="json"),
+        }
     if component_type == "MatchGame" and content_item:
         return {
             "pairs": [{"left": pair.left, "right": pair.right} for pair in content_item.matching_pairs],
@@ -228,6 +254,7 @@ def _check_trace_coverage(
     report: PresentationAdapterAssessmentReport,
     canonical: CanonicalPresentationBlueprint,
     adapted: LessonBlueprint,
+    mapping=None,
 ) -> None:
     expected = {
         unit.presentation_unit_id
@@ -235,12 +262,18 @@ def _check_trace_coverage(
         if unit.render_ready and "learner_interaction" in unit.learner_channel
     }
     traces = {
-        trace.get("presentation_unit_id")
-        for slide in adapted.slides
-        for component in slide.components
-        for trace in [component.data.get("_shadow_trace")]
-        if isinstance(trace, dict)
+        item.presentation_unit_id
+        for item in (mapping.mappings if mapping else [])
+        if item.learner_visible and item.legacy_slide_id is not None
     }
+    if not traces:
+        traces = {
+            trace.get("presentation_unit_id")
+            for slide in adapted.slides
+            for component in slide.components
+            for trace in [component.data.get("_shadow_trace")]
+            if isinstance(trace, dict)
+        }
     report.trace_coverage = len(expected & traces) / len(expected) if expected else 1.0
     for unit_id in sorted(expected - traces):
         _block(report, f"Interactive unit '{unit_id}' loses trace metadata in the adapted legacy input.")
@@ -250,6 +283,7 @@ def _check_teacher_safety(
     report: PresentationAdapterAssessmentReport,
     canonical: CanonicalPresentationBlueprint,
     adapted: LessonBlueprint,
+    mapping=None,
 ) -> None:
     teacher_units = {
         unit.presentation_unit_id
@@ -262,6 +296,11 @@ def _check_teacher_safety(
     for marker in TEACHER_TEXT_MARKERS:
         if marker in serialized:
             report.teacher_channel_findings.append(f"Adapted learner output contains teacher-only marker '{marker}'.")
+    for item in (mapping.mappings if mapping else []):
+        if item.presentation_unit_id in teacher_units and item.learner_visible:
+            report.teacher_channel_findings.append(
+                f"Teacher-only unit '{item.presentation_unit_id}' is mapped to a learner-facing component."
+            )
     for slide in adapted.slides:
         for component in slide.components:
             trace = component.data.get("_shadow_trace")

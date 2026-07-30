@@ -12,9 +12,31 @@ from pptx import Presentation
 import hcs_api.main as main
 import hcs_api.storage as storage
 from hcs_api.main import app
-from hcs_api.models import AssetCandidate, AssetFile, AssetManifest, ContentBlock, ImageProviderSettings, LLMProviderSettings, LessonBlueprint, LessonProfile, LessonSlide, ProviderSettings, QualityReport, SlideComponent, SourceMaterial
+from hcs_api.models import AssetCandidate, AssetFile, AssetManifest, ContentBlock, ImageProviderSettings, LLMProviderSettings, LessonBlueprint, LessonProfile, LessonSlide, ProviderSettings, QualityReport, SlideComponent, SourceMaterial, SourcePage, TextBlock
 from hcs_api.providers import ProviderError
 from hcs_api.strategist import build_interaction_plan, build_media_plan
+
+
+def _seed_canonical_project(client: TestClient, project_id: str, title: str = "媒体") -> Path:
+    """Create the real State-Evidence → canonical → adapter contract for route tests."""
+    storage.write_model(
+        project_id,
+        "source_material.json",
+        SourceMaterial(
+            source_type="pdf",
+            original_filename=f"{project_id}.pdf",
+            pages=[SourcePage(
+                page_number=1,
+                title="生词 词语 词汇 词卡",
+                text_blocks=[TextBlock(id="fixture", text="你好 你好 nǐ hǎo hello 谢谢 谢谢 xièxie thanks")],
+            )],
+        ),
+    )
+    storage.write_model(project_id, "lesson_profile.json", LessonProfile(lesson_title=title))
+    storage.set_profile_state(project_id, "confirmed")
+    response = client.post(f"/api/projects/{project_id}/blueprint")
+    assert response.status_code == 200, response.text
+    return storage.ensure_project(project_id)
 
 
 def test_root_renders_chinese_console() -> None:
@@ -285,7 +307,7 @@ def test_project_pipeline_route_runs_full_generation(tmp_path, monkeypatch) -> N
     body = pipeline_response.json()
     assert body["status"] == "rendered"
     assert body["route"] == "main-generation"
-    assert body["quality_state"] == "warning"
+    assert body["quality_state"] in {"pass", "warning"}
     summary_response = client.get(f"/api/projects/{project_id}/design/summary")
     assert summary_response.status_code == 200
     summary = summary_response.json()
@@ -294,9 +316,16 @@ def test_project_pipeline_route_runs_full_generation(tmp_path, monkeypatch) -> N
     assert summary["activity_plan"] is not None
     assert "available_actions" in summary
     assert body["lesson_blueprint"]["slides"]
-    assert body["asset_manifest"]["audio"]
+    assert body["asset_manifest"] is not None
     assert body["preview_url"] == f"/runtime/projects/{project_id}/courseware/lesson.html"
     assert body["export_url"] == f"/api/projects/{project_id}/export"
+    delivery_actions = next(
+        stage["available_actions"]
+        for stage in body["stages"]
+        if stage["stage_id"] == "delivery"
+    )
+    assert "export" in delivery_actions
+    assert "force_export" not in delivery_actions
     assert (project_root / "specs" / "lesson_spec.md").exists()
     assert (project_root / "specs" / "spec_lock.json").exists()
     assert (project_root / "blueprints" / "lesson_blueprint.json").exists()
@@ -355,7 +384,7 @@ def test_quality_stage_does_not_advertise_render_without_lesson_artifact(tmp_pat
     quality = next(stage for stage in body["stages"] if stage["stage_id"] == "quality")
     assert quality["state"] == "not_started"
     assert quality["available_actions"] == []
-    assert "Blueprint artifact is missing" in quality["blockers"]
+    assert "Legacy compatibility blueprint artifact is missing" in quality["blockers"]
 
 
 def test_project_stage_actions_expose_pipeline_and_handoff_operations(tmp_path, monkeypatch) -> None:
@@ -401,6 +430,15 @@ def test_gate_summary_requires_all_four_gates_and_render_before_export(tmp_path,
         "quality/evidence_alignment_report.json",
         "quality/presentation_readiness_report.json",
         "presentation/binding_quality_report.json",
+    ):
+        storage.write_json(project_id, relative, {"state": "pass"})
+    for relative in (
+        "presentation/presentation_blueprint.json",
+        "presentation/presentation_content_plan.json",
+        "presentation/presentation_media_request_plan.json",
+        "presentation/abstract_activity_bindings.json",
+        "presentation/legacy_component_mapping.json",
+        "presentation/legacy_blueprint_provenance.json",
     ):
         storage.write_json(project_id, relative, {"state": "pass"})
 
@@ -451,6 +489,15 @@ def test_force_export_cannot_bypass_missing_blueprint_or_render(tmp_path, monkey
     storage.write_json(project_id, "quality/evidence_alignment_report.json", {"state": "pass"})
     storage.write_json(project_id, "quality/presentation_readiness_report.json", {"state": "pass"})
     storage.write_json(project_id, "presentation/binding_quality_report.json", {"state": "pass"})
+    for relative in (
+        "presentation/presentation_blueprint.json",
+        "presentation/presentation_content_plan.json",
+        "presentation/presentation_media_request_plan.json",
+        "presentation/abstract_activity_bindings.json",
+        "presentation/legacy_component_mapping.json",
+        "presentation/legacy_blueprint_provenance.json",
+    ):
+        storage.write_json(project_id, relative, {"state": "pass"})
     storage.write_model(project_id, "quality_report.json", QualityReport(state="pass"))
 
     response = TestClient(app).post(f"/api/projects/{project_id}/export?force=true")
@@ -558,6 +605,15 @@ def test_export_blocker_is_structured_and_carries_gate_summary(tmp_path, monkeyp
     storage.write_json(project_id, "quality/evidence_alignment_report.json", {"state": "pass"})
     storage.write_json(project_id, "quality/presentation_readiness_report.json", {"state": "pass"})
     storage.write_json(project_id, "presentation/binding_quality_report.json", {"state": "pass"})
+    for relative in (
+        "presentation/presentation_blueprint.json",
+        "presentation/presentation_content_plan.json",
+        "presentation/presentation_media_request_plan.json",
+        "presentation/abstract_activity_bindings.json",
+        "presentation/legacy_component_mapping.json",
+        "presentation/legacy_blueprint_provenance.json",
+    ):
+        storage.write_json(project_id, relative, {"state": "pass"})
     storage.write_model(project_id, "quality_report.json", QualityReport(state="blocked", blocking=["missing evidence"]))
 
     response = TestClient(app).get(f"/api/projects/{project_id}/export")
@@ -567,7 +623,7 @@ def test_export_blocker_is_structured_and_carries_gate_summary(tmp_path, monkeyp
     assert detail["code"] == "export_gate_blocked"
     assert "missing evidence" in detail["blocking_reasons"]
     assert detail["gate_summary"]["quality_report"]["state"] == "blocked"
-    assert detail["force_export_allowed"] is True
+    assert detail["force_export_allowed"] is False
 
 
 def test_project_listing_and_profile_confirmation_are_persistent(tmp_path, monkeypatch) -> None:
@@ -653,7 +709,7 @@ def test_profile_change_invalidates_all_downstream_versions(tmp_path, monkeypatc
     assert response.status_code == 200
     body = response.json()
     assert body["profile_state"] == "confirmed"
-    assert set(body["stale_state"]["stale_stages"]) == {"design", "presentation", "media", "render", "quality", "delivery"}
+    assert set(body["stale_state"]["stale_stages"]) == {"learning", "design", "presentation", "media", "render", "quality", "delivery"}
     assert body["preview_url"] is None
     assert body["export_url"] is None
     assert body["gate_summary"]["export_allowed"] is False
@@ -691,7 +747,7 @@ def test_persisted_stale_profile_blocks_old_preview_and_export(tmp_path, monkeyp
 
     assert body["profile_state"] == "stale"
     assert body["stale_state"]["stale"] is True
-    assert set(body["stale_state"]["stale_stages"]) == {"profile", "design", "presentation", "media", "render", "quality", "delivery"}
+    assert set(body["stale_state"]["stale_stages"]) == {"profile", "learning", "design", "presentation", "media", "render", "quality", "delivery"}
     assert body["gate_summary"]["stale"] is True
     assert body["gate_summary"]["export_allowed"] is False
     assert body["preview_url"] is None
@@ -750,15 +806,27 @@ def test_media_route_passes_force_regenerate_to_executor(tmp_path, monkeypatch) 
     monkeypatch.setattr(storage, "PROVIDER_SETTINGS_PATH", runtime_dir / "config" / "provider_settings.json")
     project_id = "force-media"
     storage.ensure_project(project_id)
-    storage.write_model(project_id, "lesson_blueprint.json", LessonBlueprint(lesson_title="媒体", slides=[]))
+    client = TestClient(app)
+    _seed_canonical_project(client, project_id)
     captured: dict[str, bool] = {}
 
-    def fake_generate(*_args, **kwargs):
+    def fake_generate(_root, blueprint, *_args, **kwargs):
         captured["force_regenerate"] = bool(kwargs.get("force_regenerate"))
-        return AssetManifest()
+        audio = [
+            AssetFile(
+                id=component.data["audio_key"],
+                kind="audio",
+                path=f"assets/audio/{component.data['audio_key']}.wav",
+                text=component.data.get("audio_text", ""),
+            )
+            for slide in blueprint.slides
+            for component in slide.components
+            if component.component_type == "ListenAndChoose" and component.data.get("audio_key")
+        ]
+        return AssetManifest(audio=audio)
 
     monkeypatch.setattr(main, "generate_project_media", fake_generate)
-    response = TestClient(app).post(f"/api/projects/{project_id}/media?force_regenerate=true")
+    response = client.post(f"/api/projects/{project_id}/media?force_regenerate=true")
 
     assert response.status_code == 200
     assert captured["force_regenerate"] is True
@@ -772,13 +840,24 @@ def test_media_review_api_persists_candidate_decision_and_stales_outputs(tmp_pat
     monkeypatch.setattr(main, "PROJECTS_DIR", projects_dir)
     project_id = "media-review-api"
     root = storage.ensure_project(project_id)
+    _seed_canonical_project(TestClient(app), project_id)
     candidate_path = root / "assets" / "images" / "hero.png"
     candidate_path.write_bytes(b"not-a-real-image")
     candidate = AssetCandidate(id="generated-1", path="assets/images/hero.png", mime_type="image/png", content_hash="hash", source="generated")
     storage.write_model(
         project_id,
         "asset_manifest.json",
-        AssetManifest(images=[AssetFile(id="hero", kind="image", path="assets/images/hero.svg", candidates=[candidate], review_state="pending_review")]),
+        AssetManifest(
+            images=[AssetFile(id="hero", kind="image", path="assets/images/hero.svg", candidates=[candidate], review_state="pending_review")],
+            audio=[
+                AssetFile(
+                    id=storage.read_json(project_id, "presentation/presentation_media_request_plan.json")["requests"][0]["id"],
+                    kind="audio",
+                    path="assets/audio/media-request.wav",
+                    text="你好",
+                )
+            ],
+        ),
     )
 
     manifest_response = TestClient(app).get(f"/api/projects/{project_id}/media")
@@ -809,10 +888,11 @@ def test_unsupported_media_provider_returns_capability_blocker(tmp_path, monkeyp
     monkeypatch.setattr(storage, "PROVIDER_SETTINGS_PATH", runtime_dir / "config" / "provider_settings.json")
     project_id = "unsupported-media"
     storage.ensure_project(project_id)
-    storage.write_model(project_id, "lesson_blueprint.json", LessonBlueprint(lesson_title="媒体", slides=[]))
+    client = TestClient(app)
+    _seed_canonical_project(client, project_id)
     storage.write_provider_settings(ProviderSettings(image=ImageProviderSettings(provider="made_up_provider")))
 
-    response = TestClient(app).post(f"/api/projects/{project_id}/media")
+    response = client.post(f"/api/projects/{project_id}/media")
 
     assert response.status_code == 409
     detail = response.json()["detail"]
@@ -878,13 +958,14 @@ def test_provider_execution_failure_does_not_return_success(tmp_path, monkeypatc
     monkeypatch.setattr(storage, "PROVIDER_SETTINGS_PATH", runtime_dir / "config" / "provider_settings.json")
     project_id = "provider-execution-failure"
     storage.ensure_project(project_id)
-    storage.write_model(project_id, "lesson_blueprint.json", LessonBlueprint(lesson_title="媒体", slides=[]))
+    client = TestClient(app)
+    _seed_canonical_project(client, project_id)
     storage.write_provider_settings(
         ProviderSettings(image=ImageProviderSettings(provider="openai_images", api_key="configured", model="image")),
     )
     monkeypatch.setattr(main, "generate_project_media", lambda *_args, **_kwargs: (_ for _ in ()).throw(ProviderError("remote unavailable")))
 
-    response = TestClient(app).post(f"/api/projects/{project_id}/media")
+    response = client.post(f"/api/projects/{project_id}/media")
 
     assert response.status_code == 502
     detail = response.json()["detail"]
@@ -900,9 +981,10 @@ def test_dependency_invalidation_matrix_matches_pipeline_contract(tmp_path, monk
     project_id = "invalidation-matrix"
     storage.ensure_project(project_id)
     expected = {
-        "ocr": {"profile", "design", "presentation", "media", "render", "quality", "delivery"},
-        "profile": {"design", "presentation", "media", "render", "quality", "delivery"},
+        "ocr": {"profile", "learning", "design", "presentation", "media", "render", "quality", "delivery"},
+        "profile": {"learning", "design", "presentation", "media", "render", "quality", "delivery"},
         "design": {"presentation", "media", "render", "quality", "delivery"},
+        "learning": {"presentation", "media", "render", "quality", "delivery"},
         "blueprint": {"media", "render", "quality", "delivery"},
         "media": {"render", "quality", "delivery"},
         "render": {"quality", "delivery"},
@@ -1119,7 +1201,7 @@ def test_editable_pptx_export_after_pipeline_keeps_html_zip_intact(tmp_path, mon
     assert "assets/data/quality_report.json" in names
 
 
-def test_editable_pptx_export_respects_blocked_quality_and_force(tmp_path, monkeypatch) -> None:
+def test_editable_pptx_export_rejects_blocked_quality_even_with_force(tmp_path, monkeypatch) -> None:
     runtime_dir = tmp_path / "runtime"
     projects_dir = runtime_dir / "projects"
     monkeypatch.setattr(storage, "RUNTIME_DIR", runtime_dir)
@@ -1151,6 +1233,15 @@ def test_editable_pptx_export_respects_blocked_quality_and_force(tmp_path, monke
     storage.write_json(project_id, "quality/evidence_alignment_report.json", {"state": "pass"})
     storage.write_json(project_id, "quality/presentation_readiness_report.json", {"state": "pass"})
     storage.write_json(project_id, "presentation/binding_quality_report.json", {"state": "pass"})
+    for relative in (
+        "presentation/presentation_blueprint.json",
+        "presentation/presentation_content_plan.json",
+        "presentation/presentation_media_request_plan.json",
+        "presentation/abstract_activity_bindings.json",
+        "presentation/legacy_component_mapping.json",
+        "presentation/legacy_blueprint_provenance.json",
+    ):
+        storage.write_json(project_id, relative, {"state": "pass"})
     storage.write_model(project_id, "quality_report.json", QualityReport(state="blocked", blocking=["missing answer"]))
 
     client = TestClient(app)
@@ -1158,13 +1249,11 @@ def test_editable_pptx_export_respects_blocked_quality_and_force(tmp_path, monke
     assert normal_response.status_code == 409
 
     forced_response = client.post(f"/api/projects/{project_id}/export/pptx-editable?force=true")
-    assert forced_response.status_code == 200
-    body = forced_response.json()
-    manifest = json.loads((projects_dir / project_id / "exports" / "pptx_export_manifest.json").read_text(encoding="utf-8"))
-    assert manifest["forced"] is True
-    assert "missing answer" in manifest["forced_blockers"]
-    assert manifest["force_confirmation"] == "explicit force=true request"
-    assert (projects_dir / project_id / "exports" / body["filename"]).exists()
+    assert forced_response.status_code == 409
+    detail = forced_response.json()["detail"]
+    assert detail["code"] == "export_gate_blocked"
+    assert detail["force_export_allowed"] is False
+    assert not (projects_dir / project_id / "exports" / "pptx_export_manifest.json").exists()
 
 
 def test_agent_handoff_e2e_validates_then_render_exports(tmp_path, monkeypatch) -> None:
@@ -1251,22 +1340,22 @@ def test_agent_handoff_e2e_validates_then_render_exports(tmp_path, monkeypatch) 
     assert storage.latest_export_path(project_id) is None
 
     render_response = client.post(f"/api/projects/{project_id}/render")
-    assert render_response.status_code == 200
-    assert (project_root / "courseware" / "lesson.html").exists()
-    assert (project_root / "quality" / "quality_report.json").exists()
-    # Agent handoff/render does not fabricate the missing State-first gate
-    # reports; export remains unavailable until the complete gate contract is
-    # run.
+    assert render_response.status_code == 409
+    assert render_response.json()["detail"]["code"] == "upstream_stale"
+    assert not (project_root / "courseware" / "lesson.html").exists()
+    assert not (project_root / "quality" / "quality_report.json").exists()
+    # A hand-edited compatibility Blueprint is stale by fingerprint.  The
+    # renderer must not consume it; regenerate from canonical State-Evidence.
     assert storage.latest_export_path(project_id) is None
 
     export_response = client.get(f"/api/projects/{project_id}/export")
     assert export_response.status_code == 409
     export_detail = export_response.json()["detail"]
-    assert export_detail["code"] == "export_gate_blocked"
+    assert export_detail["code"] == "export_technical_blocked"
     assert export_detail["gate_summary"]["overall_state"] == "stale"
 
 
-def test_blocked_quality_prevents_normal_export_but_force_export_succeeds(tmp_path, monkeypatch) -> None:
+def test_blocked_quality_prevents_normal_and_forced_export(tmp_path, monkeypatch) -> None:
     runtime_dir = tmp_path / "runtime"
     projects_dir = runtime_dir / "projects"
     monkeypatch.setattr(storage, "RUNTIME_DIR", runtime_dir)
@@ -1279,6 +1368,15 @@ def test_blocked_quality_prevents_normal_export_but_force_export_succeeds(tmp_pa
     storage.write_json(project_id, "quality/evidence_alignment_report.json", {"state": "pass"})
     storage.write_json(project_id, "quality/presentation_readiness_report.json", {"state": "pass"})
     storage.write_json(project_id, "presentation/binding_quality_report.json", {"state": "pass"})
+    for relative in (
+        "presentation/presentation_blueprint.json",
+        "presentation/presentation_content_plan.json",
+        "presentation/presentation_media_request_plan.json",
+        "presentation/abstract_activity_bindings.json",
+        "presentation/legacy_component_mapping.json",
+        "presentation/legacy_blueprint_provenance.json",
+    ):
+        storage.write_json(project_id, relative, {"state": "pass"})
     storage.write_model(
         project_id,
         "quality_report.json",
@@ -1290,15 +1388,75 @@ def test_blocked_quality_prevents_normal_export_but_force_export_succeeds(tmp_pa
     assert normal_response.status_code == 409
 
     forced_response = client.post(f"/api/projects/{project_id}/export?force=true")
-    assert forced_response.status_code == 200
-    with zipfile.ZipFile(io.BytesIO(forced_response.content)) as zf:
-        names = set(zf.namelist())
-        manifest = zf.read("export_manifest.json").decode("utf-8")
-    assert "lesson.html" in names
-    assert "assets/data/quality_report.json" in names
-    assert '"forced": true' in manifest
-    assert '"missing answer"' in manifest
-    assert '"force_confirmation": "explicit force=true request"' in manifest
+    assert forced_response.status_code == 409
+    detail = forced_response.json()["detail"]
+    assert detail["code"] == "export_gate_blocked"
+    assert detail["force_export_allowed"] is False
+    assert storage.latest_export_path(project_id) is None
+
+
+def test_optional_production_report_blocks_every_release_surface(tmp_path, monkeypatch) -> None:
+    runtime_dir = tmp_path / "runtime"
+    projects_dir = runtime_dir / "projects"
+    monkeypatch.setattr(storage, "RUNTIME_DIR", runtime_dir)
+    monkeypatch.setattr(storage, "PROJECTS_DIR", projects_dir)
+    monkeypatch.setattr(main, "PROJECTS_DIR", projects_dir)
+    project_id = "blocked-optional-release-report"
+    root = storage.ensure_project(project_id)
+    storage.write_model(
+        project_id,
+        "lesson_blueprint.json",
+        LessonBlueprint(
+            lesson_title="发布门禁",
+            slides=[LessonSlide(
+                id=1,
+                slide_type="CoverSlide",
+                layout_variant="cover",
+                title="发布门禁",
+            )],
+        ),
+    )
+    (root / "courseware" / "lesson.html").write_text("<!doctype html><title>ready</title>", encoding="utf-8")
+    for relative in (
+        "quality/evidence_alignment_report.json",
+        "quality/presentation_readiness_report.json",
+        "presentation/binding_quality_report.json",
+    ):
+        storage.write_json(project_id, relative, {"state": "pass"})
+    storage.write_model(
+        project_id,
+        "quality_report.json",
+        QualityReport(state="warning", warnings=["non-blocking presentation note"]),
+    )
+    for relative in (
+        "presentation/presentation_blueprint.json",
+        "presentation/presentation_content_plan.json",
+        "presentation/presentation_media_request_plan.json",
+        "presentation/abstract_activity_bindings.json",
+        "presentation/legacy_component_mapping.json",
+        "presentation/legacy_blueprint_provenance.json",
+    ):
+        storage.write_json(project_id, relative, {"state": "pass"})
+    storage.write_json(
+        project_id,
+        "quality/courseware_review_report.json",
+        {"state": "blocked", "blocking": ["teacher-channel review failed"]},
+    )
+
+    client = TestClient(app)
+    assert client.get(f"/api/projects/{project_id}").json()["gate_summary"]["overall_state"] == "blocked"
+    responses = (
+        client.get(f"/api/projects/{project_id}/export"),
+        client.post(f"/api/projects/{project_id}/export?force=true"),
+        client.post(f"/api/projects/{project_id}/export/pptx-editable"),
+        client.post(f"/api/projects/{project_id}/export/pptx-editable?force=true"),
+    )
+    assert all(response.status_code == 409 for response in responses)
+    assert all(
+        "teacher-channel review failed" in " ".join(response.json()["detail"]["blocking_reasons"])
+        for response in responses
+    )
+    assert not list((root / "exports").iterdir())
 
 
 def test_component_registry_route_exposes_supported_components() -> None:
@@ -1307,6 +1465,7 @@ def test_component_registry_route_exposes_supported_components() -> None:
     assert response.status_code == 200
     body = response.json()
     assert "VocabularyFlipCard" in body
+    assert "ChoiceQuestion" in body
     assert body["ClassroomGame"]["experimental"] is True
 
 

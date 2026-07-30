@@ -24,11 +24,16 @@ def render_lesson(
     typography = resolve_typography(profile.target_language, profile.explanation_language, profile.transliteration_system, profile.interface_language)
     image_by_id = {asset.id: f"../{asset.path}" for asset in manifest.images}
     audio_by_id = {asset.id: f"../{asset.path}" for asset in manifest.audio}
-    slides_html = "\n".join(_render_slide(slide, image_by_id, audio_by_id, render_mode) for slide in blueprint.slides)
+    visible_slides = [
+        slide for slide in blueprint.slides
+        if render_mode == "diagnostic" or not slide.teacher_only
+    ]
+    render_blueprint = blueprint.model_copy(update={"slides": visible_slides})
+    slides_html = "\n".join(_render_slide(slide, image_by_id, audio_by_id, render_mode) for slide in visible_slides)
     is_classroom = render_mode == "classroom"
     filename = output_filename or ("lesson_classroom.html" if is_classroom else "lesson.html")
     body_class = ' class="v2-internal"' if filename == "lesson_v2_internal.html" else ""
-    data_blob = _build_lesson_data_blob(profile, blueprint, report, is_classroom, activity_bindings)
+    data_blob = _build_lesson_data_blob(profile, render_blueprint, report, is_classroom, activity_bindings, render_mode)
     title_label = escape(profile.scaffolding_language) if not is_classroom else "辅助语言"
     html = f"""<!doctype html>
 <html lang="zh-Hans">
@@ -45,7 +50,7 @@ def render_lesson(
     <aside class="slide-rail" aria-label="页面目录">
       <div class="rail-brand">HanClassStudio</div>
       <div class="thumb-list">
-        {"".join(f'<button class="thumb" data-jump="{i}" aria-label="前往第 {i + 1} 页"><span>{i + 1}</span>{escape(slide.title)}</button>' for i, slide in enumerate(blueprint.slides))}
+            {"".join(f'<button class="thumb" data-jump="{i}" aria-label="前往第 {i + 1} 页"><span>{i + 1}</span>{escape(slide.title)}</button>' for i, slide in enumerate(visible_slides))}
       </div>
     </aside>
     <main id="slides" class="stage" tabindex="-1">
@@ -66,7 +71,7 @@ def render_lesson(
       </section>
       <footer class="player-nav">
         <button type="button" id="prevBtn" aria-label="上一页">上一页</button>
-        <span id="pageLabel">1 / {len(blueprint.slides)}</span>
+        <span id="pageLabel">1 / {len(visible_slides)}</span>
         <button type="button" id="nextBtn" aria-label="下一页">下一页</button>
       </footer>
     </main>
@@ -111,14 +116,27 @@ def _build_lesson_data_blob(
     report: QualityReport,
     is_classroom: bool,
     activity_bindings: PresentationBindingPlan | None = None,
+    render_mode: str = "debug",
 ) -> str:
     if not is_classroom:
+        blueprint_payload = blueprint.model_dump(mode="json")
+        if render_mode != "diagnostic":
+            blueprint_payload.pop("artifact_role", None)
+            blueprint_payload.pop("canonical_source_artifact", None)
+            blueprint_payload.pop("provenance_artifact", None)
+            for slide in blueprint_payload.get("slides", []):
+                for component in slide.get("components", []):
+                    data = component.get("data")
+                    if isinstance(data, dict):
+                        for key in (
+                            "_shadow_trace", "presentation_unit_id", "content_item_id",
+                            "binding_id", "activity_id", "evidence_id", "evidence_ids",
+                        ):
+                            data.pop(key, None)
         return json.dumps(
-            {"profile": profile.model_dump(mode="json"), "blueprint": blueprint.model_dump(mode="json"), "quality": report.model_dump(mode="json")},
+            {"profile": profile.model_dump(mode="json"), "blueprint": blueprint_payload, "quality": report.model_dump(mode="json")},
             ensure_ascii=False,
         ).replace("</", "<\\/")
-
-    binding_lookup = _binding_lookup(activity_bindings)
 
     # Classroom: redact debug info
     safe_profile = {"lesson_title": profile.lesson_title, "scaffolding_language": profile.scaffolding_language}
@@ -132,7 +150,15 @@ def _build_lesson_data_blob(
             })
         safe_comps = []
         for c in s.components:
-            data = {k: v for k, v in c.data.items() if k not in ("image_prompt",)}
+            internal_trace_keys = {
+                "_shadow_trace", "presentation_unit_id", "content_item_id",
+                "binding_id", "activity_id", "evidence_id", "evidence_ids",
+            }
+            data = {
+                k: v for k, v in c.data.items()
+                if k not in ("image_prompt", *internal_trace_keys)
+                or render_mode == "diagnostic"
+            }
             # Clean provider_required hints
             for key in list(data.keys()):
                 if isinstance(data[key], str) and PROVIDER_REQUIRED.search(data[key]):
@@ -144,11 +170,6 @@ def _build_lesson_data_blob(
                     data[key] = _clean_arabic_from_zh(data[key])
                 elif key in data and isinstance(data[key], list):
                     data[key] = [_clean_arabic_from_zh(str(item)) for item in data[key]]
-            binding = binding_lookup.get((s.id, c.id)) or binding_lookup.get((s.id, ""))
-            if binding:
-                data["evidence_id"] = binding.evidence_id
-                data["activity_id"] = binding.activity_id
-                data["binding_id"] = binding.binding_id
             safe_comps.append({"component_type": c.component_type, "title": c.title, "data": data})
         safe_slides.append({
             "id": s.id,
@@ -242,7 +263,9 @@ def _render_component(component, audio_by_id: dict[str, str], render_mode: str =
     data = component.data
     title = escape(component.title)
     is_classroom = render_mode == "classroom"
-    trace_attrs = _shadow_trace_attrs(data)
+    # Trace is a diagnostic-only concern.  Production classroom/debug output
+    # remains learner-safe; the internal v2 review opts into a separate mode.
+    trace_attrs = _shadow_trace_attrs(data) if render_mode == "diagnostic" else ""
 
     def _scaffold_text(text: str) -> str:
         if is_classroom and PROVIDER_REQUIRED.search(text):
@@ -304,6 +327,16 @@ def _render_component(component, audio_by_id: dict[str, str], render_mode: str =
   {empty}<div class="choice-grid">{choices}</div>
   <p class="feedback" aria-live="polite"></p>
 </section>"""
+    if component.component_type == "ChoiceQuestion":
+        choices_list = [str(choice) for choice in _list(data.get("choices"))]
+        choices = "".join(f'<button type="button" class="choice">{escape(choice)}</button>' for choice in choices_list)
+        empty = _component_empty("暂无选择项") if not choices_list else ""
+        return f"""<section class="component component-container choice-question" data-answer="{escape(data.get('answer', ''))}"{trace_attrs}>
+  <h2>{title}</h2>
+  <p class="scaffold">{escape(_hint)}</p>
+  {empty}<div class="choice-grid">{choices}</div>
+  <p class="feedback" aria-live="polite"></p>
+</section>"""
     if component.component_type == "MatchGame":
         pairs = [pair for pair in _list(data.get("pairs")) if isinstance(pair, dict)]
         left = "".join(f'<button type="button" data-value="{escape(pair.get("left", ""))}">{escape(pair.get("left", ""))}</button>' for pair in pairs)
@@ -332,7 +365,7 @@ def _render_component(component, audio_by_id: dict[str, str], render_mode: str =
 
 
 def _shadow_trace_attrs(data: dict) -> str:
-    """Expose only existing v2 trace IDs as inert DOM metadata for diagnostics."""
+    """Expose existing v2 trace IDs only for the explicit diagnostic renderer."""
     trace = data.get("_shadow_trace")
     if not isinstance(trace, dict):
         return ""
@@ -559,13 +592,13 @@ document.addEventListener('click', (event) => {
     Array.from(builder.querySelectorAll('.drop-zone .word-chip')).forEach((item) => bank.appendChild(item));
     builder.querySelector('.feedback').textContent = '';
   }
-  const choice = event.target.closest('.listen-choose .choice');
+  const choice = event.target.closest('.listen-choose .choice, .choice-question .choice');
   if (choice) {
-    const host = choice.closest('.listen-choose');
+    const host = choice.closest('.listen-choose, .choice-question');
     const correct = choice.textContent.trim() === host.dataset.answer;
     choice.classList.toggle('correct', correct);
     choice.classList.toggle('incorrect', !correct);
-    host.querySelector('.feedback').textContent = correct ? '回答正确。' : '再听一次。';
+    host.querySelector('.feedback').textContent = correct ? '回答正确。' : (host.classList.contains('listen-choose') ? '再听一次。' : '再试一次。');
   }
   const matchButton = event.target.closest('.match-game button');
   if (matchButton && !matchButton.classList.contains('matched')) {

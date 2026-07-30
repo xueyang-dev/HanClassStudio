@@ -24,10 +24,12 @@ def check_quality(project_root: Path, blueprint: LessonBlueprint, manifest: Asse
         report.missing_titles.append("课程缺少标题")
     else:
         report.passed.append("lesson_has_title")
-    if not blueprint.objectives:
+    if not blueprint.objectives and blueprint.artifact_role not in {"legacy_compatibility", "legacy_diagnostic"}:
         _block(report, "课程缺少学习目标")
-    else:
+    elif blueprint.objectives:
         report.passed.append("lesson_has_objectives")
+    else:
+        report.passed.append("learning_goals_verified_by_state_evidence_kernel")
     if not blueprint.slides:
         _block(report, "课程缺少页面")
     else:
@@ -103,6 +105,15 @@ def check_quality(project_root: Path, blueprint: LessonBlueprint, manifest: Asse
                 if comp_audio and comp_audio not in audio_by_id:
                     msg = f"{label} 听音选择缺少音频 {comp_audio}"
                     report.missing_audio.append(msg)
+                    _block(report, msg)
+            if component.component_type == "ChoiceQuestion":
+                if not component.data.get("answer") or not component.data.get("choices"):
+                    msg = f"{label} 选择题缺少选项或答案"
+                    report.invalid_interactions.append(msg)
+                    _block(report, msg)
+                elif component.data.get("answer") not in component.data.get("choices", []):
+                    msg = f"{label} 选择题答案不在选项中"
+                    report.invalid_interactions.append(msg)
                     _block(report, msg)
             if component.component_type == "MatchGame":
                 if not component.data.get("pairs"):

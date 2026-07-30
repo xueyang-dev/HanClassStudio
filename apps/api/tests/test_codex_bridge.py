@@ -9,8 +9,9 @@ from PIL import Image
 
 import hcs_api.main as main
 import hcs_api.storage as storage
+from hcs_api.blueprint_compatibility import _fingerprint
 from hcs_api.main import app
-from hcs_api.models import LessonBlueprint, LessonProfile, LessonSlide, MediaRequirements, SourceMaterial
+from hcs_api.models import LessonBlueprint, LessonProfile, LessonSlide, MediaRequirements, SourceMaterial, SourcePage, TextBlock
 
 
 TOKEN = "codex-bridge-test-token"
@@ -70,6 +71,9 @@ def test_catalog_requires_configuration_and_live_heartbeat(tmp_path: Path, monke
     before = client.get("/api/settings/providers/capabilities").json()
     llm = next(item for item in before if item["provider_id"] == "codex_chatgpt")
     image = next(item for item in before if item["provider_id"] == "codex_image")
+    assert llm["production_ready"] is False
+    assert "not migrated" in llm["production_unavailable_reason"]
+    assert "blueprint" not in llm["supported_operations"]
     assert llm["configured"] is True and llm["available"] is False
     assert image["configured"] is True and image["available"] is False
     assert "heartbeat" in llm["unavailable_reason"].lower()
@@ -90,6 +94,11 @@ def test_blueprint_job_is_schema_validated_and_consumed_on_retry(tmp_path: Path,
     storage.ensure_project(project_id)
     storage.write_model(project_id, "source_material.json", SourceMaterial(
         original_filename="lesson.pdf", source_type="pdf", title="你好",
+        pages=[SourcePage(
+            page_number=1,
+            title="问候词汇",
+            text_blocks=[TextBlock(id="fixture", text="词汇 你好 您好")],
+        )],
     ))
     storage.write_model(project_id, "lesson_profile.json", LessonProfile(
         lesson_title="你好", learner_level="Beginner", target_audience="Adults",
@@ -98,33 +107,11 @@ def test_blueprint_job_is_schema_validated_and_consumed_on_retry(tmp_path: Path,
 
     requested = client.post(f"/api/projects/{project_id}/blueprint")
     assert requested.status_code == 409
-    assert requested.json()["detail"]["code"] == "codex_agent_action_required"
+    detail = requested.json()["detail"]
+    assert detail["code"] == "llm_production_contract_unsupported"
+    assert "State-Evidence production" in detail["message"]
     jobs = client.get("/api/providers/codex-bridge/jobs?state=pending", headers=AUTH)
-    assert jobs.status_code == 200 and len(jobs.json()) == 1
-    job = jobs.json()[0]
-    assert job["capability"] == "llm" and job["operation"] == "blueprint"
-    assert TOKEN not in json.dumps(job)
-
-    invalid = client.post(
-        f"/api/providers/codex-bridge/jobs/{job['job_id']}/complete-blueprint",
-        headers=AUTH,
-        json={"lesson_title": "invalid", "slides": "not-a-list"},
-    )
-    assert invalid.status_code == 400
-
-    blueprint = LessonBlueprint(
-        lesson_title="第一课：你好！",
-        slides=[LessonSlide(id=1, slide_type="CoverSlide", layout_variant="hero", title="你好")],
-    )
-    completed = client.post(
-        f"/api/providers/codex-bridge/jobs/{job['job_id']}/complete-blueprint",
-        headers=AUTH,
-        json=blueprint.model_dump(mode="json"),
-    )
-    assert completed.status_code == 200
-    generated = client.post(f"/api/projects/{project_id}/blueprint")
-    assert generated.status_code == 200
-    assert generated.json()["lesson_blueprint"]["lesson_title"] == "第一课：你好！"
+    assert jobs.status_code == 200 and jobs.json() == []
 
 
 def test_image_job_persists_reviewable_generated_candidate(tmp_path: Path, monkeypatch) -> None:
@@ -133,20 +120,29 @@ def test_image_job_persists_reviewable_generated_candidate(tmp_path: Path, monke
     _heartbeat(client, "image")
     project_id = "codeximage"
     storage.ensure_project(project_id)
-    storage.write_model(project_id, "lesson_blueprint.json", LessonBlueprint(
-        lesson_title="第一课：你好！",
-        slides=[LessonSlide(
-            id=1,
-            slide_type="CoverSlide",
-            layout_variant="hero",
-            title="你好",
-            media_requirements=MediaRequirements(
-                image_key="greeting-scene",
-                image_prompt="Two adult learners greeting in a bright classroom",
-                media_kind="raster",
-            ),
+    storage.write_model(project_id, "source_material.json", SourceMaterial(
+        original_filename="lesson.pdf", source_type="pdf", title="你好",
+        pages=[SourcePage(
+            page_number=1,
+            title="生词 词语 词汇 词卡",
+            text_blocks=[TextBlock(id="fixture", text="你好 你好 nǐ hǎo hello 谢谢 谢谢 xièxie thanks")],
         )],
     ))
+    storage.write_model(project_id, "lesson_profile.json", LessonProfile(lesson_title="你好"))
+    storage.set_profile_state(project_id, "confirmed")
+    blueprint_response = client.post(f"/api/projects/{project_id}/blueprint")
+    assert blueprint_response.status_code == 200, blueprint_response.text
+    blueprint = storage.read_model(project_id, "lesson_blueprint.json", LessonBlueprint)
+    assert blueprint is not None and blueprint.slides
+    blueprint.slides[0].media_requirements = MediaRequirements(
+        image_key="greeting-scene",
+        image_prompt="Two adult learners greeting in a bright classroom",
+        media_kind="raster",
+    )
+    storage.write_model(project_id, "lesson_blueprint.json", blueprint)
+    provenance = storage.read_json(project_id, "presentation/legacy_blueprint_provenance.json")
+    provenance["legacy_blueprint_fingerprint"] = _fingerprint(blueprint)
+    storage.write_json(project_id, "presentation/legacy_blueprint_provenance.json", provenance)
 
     requested = client.post(f"/api/projects/{project_id}/media")
     assert requested.status_code == 409

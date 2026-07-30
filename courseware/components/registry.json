@@ -32,6 +32,14 @@
     "accessible": true,
     "experimental": false
   },
+  "ChoiceQuestion": {
+    "renderer": "builtin",
+    "requires": ["choices", "answer"],
+    "optional": ["feedback_correct", "feedback_wrong", "hint"],
+    "quality": ["choices_not_empty", "answer_in_choices"],
+    "accessible": true,
+    "experimental": false
+  },
   "MatchGame": {
     "renderer": "builtin",
     "requires": ["pairs"],

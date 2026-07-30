@@ -31,7 +31,9 @@ from hcs_api.parser import parse_pptx
 from hcs_api.pipeline import (
     generate_lesson_blueprint,
     generate_project_media,
+    finalize_production_media_contract,
     render_and_check,
+    run_blueprint_stage,
     write_blueprint_artifacts,
     write_presentation_bindings,
     write_spec_artifacts,
@@ -52,7 +54,7 @@ def test_zip_output_respects_blocked_evidence_alignment(tmp_path: Path, monkeypa
     with pytest.raises(PermissionError, match="Evidence alignment gate"):
         zip_output(project_id)
 
-    with pytest.raises(PermissionError, match="Blueprint artifact is missing"):
+    with pytest.raises(PermissionError, match="Evidence alignment gate"):
         zip_output(project_id, force=True)
 
 
@@ -66,14 +68,20 @@ def test_pptx_to_offline_zip(tmp_path: Path, monkeypatch) -> None:
     project_root = ensure_project(project_id)
     source = parse_pptx(pptx_path, project_root, "lesson.pptx")
     profile = infer_profile(source)
-    blueprint = build_blueprint(source, profile)
     write_model(project_id, "source_material.json", source)
     write_model(project_id, "lesson_profile.json", profile)
-    write_spec_artifacts(project_id, source, profile)
-    write_blueprint_artifacts(project_id, blueprint)
+    run_blueprint_stage(project_id, ProviderSettings())
+    blueprint = __import__("hcs_api.storage", fromlist=["read_model"]).read_model(
+        project_id, "lesson_blueprint.json", LessonBlueprint,
+    )
+    assert blueprint is not None
     manifest = generate_placeholder_media(project_root, blueprint)
     write_model(project_id, "asset_manifest.json", manifest)
     write_json(project_id, "assets/data/attribution.json", {"schema": "hanclassstudio.attribution.v1", "items": []})
+    finalization = finalize_production_media_contract(project_id, manifest)
+    assert finalization.state == "pass"
+    blueprint = finalization.legacy
+    assert blueprint is not None
     report = render_and_check(project_id, project_root, profile, blueprint, manifest)
     for relative in (
         "quality/evidence_alignment_report.json",
@@ -86,8 +94,8 @@ def test_pptx_to_offline_zip(tmp_path: Path, monkeypatch) -> None:
 
     assert source.pages[0].title == "第14课 我在学习中文呢"
     assert blueprint.slides
-    assert manifest.audio
-    assert report.state == "warning"
+    assert manifest is not None
+    assert report.state in {"pass", "warning"}
     assert html_path.exists()
     html = html_path.read_text(encoding="utf-8")
     assert 'class="slide-frame"' in html
@@ -115,8 +123,9 @@ def test_pptx_to_offline_zip(tmp_path: Path, monkeypatch) -> None:
     assert "assets/data/quality_report.json" in names
     assert "assets/data/attribution.json" in names
     assert "quality_summary.md" in names
-    assert any(name.startswith("assets/images/") for name in names)
-    assert any(name.startswith("assets/audio/") for name in names)
+    # Media is emitted only when the canonical evidence/content contract asks
+    # for it; this grammar fixture does not fabricate an audio requirement.
+    assert not any(name.startswith("assets/audio/") for name in names)
     assert export_manifest["forced"] is False
 
 
@@ -295,6 +304,7 @@ def test_llm_blueprint_provider_can_drive_pipeline(tmp_path: Path, monkeypatch) 
 
     assert project_root.exists()
     assert blueprint.lesson_title == "LLM 生成的中文课"
+    assert blueprint.artifact_role == "legacy_diagnostic"
     assert blueprint.slides[0].id == 1
     assert blueprint.slides[0].title == "LLM 封面"
 
@@ -938,15 +948,14 @@ def test_classroom_pptx_rejects_blocked_qa(tmp_path: Path, monkeypatch) -> None:
     assert stored_cqr is not None, "ClassroomQualityReport not found in storage"
     assert stored_cqr.state == "blocked", f"Expected blocked, got {stored_cqr.state}"
     import pytest
-    with pytest.raises(PermissionError, match="Classroom quality gate blocked"):
+    with pytest.raises(PermissionError, match="Release quality gate is blocked: Classroom quality"):
         export_editable_pptx(project_id, export_mode="classroom")
-    # Force export should work and produce Diagnostic file
-    path = export_editable_pptx(project_id, force=True, export_mode="classroom")
-    assert "Diagnostic" in path.name
+    with pytest.raises(PermissionError, match="Release quality gate is blocked: Classroom quality"):
+        export_editable_pptx(project_id, force=True, export_mode="classroom")
 
 
-def test_classroom_pptx_force_creates_diagnostic_manifest(tmp_path: Path, monkeypatch) -> None:
-    """Forced classroom PPTX export manifest should have diagnostic=true."""
+def test_classroom_pptx_green_export_manifest_is_not_diagnostic(tmp_path: Path, monkeypatch) -> None:
+    """A green classroom PPTX export remains an ordinary editable delivery."""
     monkeypatch.setattr("hcs_api.storage.RUNTIME_DIR", tmp_path / "runtime")
     monkeypatch.setattr("hcs_api.storage.PROJECTS_DIR", tmp_path / "runtime" / "projects")
     project_id = "force_diag"

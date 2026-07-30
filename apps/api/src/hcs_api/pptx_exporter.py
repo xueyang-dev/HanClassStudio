@@ -16,7 +16,14 @@ from pptx.util import Inches, Pt
 from .models import AssetManifest, LessonBlueprint, LessonProfile, QualityReport
 from .pptx_design import PROFILE, RECIPES, profile_for_theme
 from .presentation_theme import presentation_theme_for_project
-from .storage import ensure_project, read_json, read_model, write_json
+from .storage import (
+    artifact_fingerprint,
+    assert_release_quality_gate,
+    ensure_project,
+    read_json,
+    read_model,
+    write_json,
+)
 
 
 SUPPORTED_SLIDE_TYPES = {
@@ -63,30 +70,24 @@ def export_editable_pptx(project_id: str, force: bool = False, export_mode: str 
     blueprint = read_model(project_id, "lesson_blueprint.json", LessonBlueprint)
     if not blueprint:
         raise ValueError("Project needs blueprints/lesson_blueprint.json before editable PPTX export")
+    is_production_compatibility = _is_production_compatibility_blueprint(blueprint)
+    if is_production_compatibility:
+        assert_release_quality_gate(project_id)
+        _assert_reconciled_production_contract(project_id)
+    else:
+        # Low-level renderer fixtures may use a hand-authored legacy blueprint,
+        # but any production report that exists still has release authority.
+        assert_release_quality_gate(
+            project_id,
+            required_reports=(("Quality", "quality/quality_report.json"),),
+        )
 
     report = read_model(project_id, "quality_report.json", QualityReport)
-    if not report and not force:
-        raise PermissionError("Run quality gate before editable PPTX export")
-    if report and report.state == "blocked" and not force:
-        raise PermissionError("Quality gate is blocked; pass force=true to export editable PPTX anyway")
     alignment_report = read_json(project_id, "quality/evidence_alignment_report.json") or {}
-    if isinstance(alignment_report, dict) and alignment_report.get("state") == "blocked" and not force:
-        raise PermissionError("Evidence alignment gate is blocked; pass force=true to export editable PPTX anyway")
     readiness_report = read_json(project_id, "quality/presentation_readiness_report.json") or {}
-    if isinstance(readiness_report, dict) and readiness_report.get("state") == "blocked" and not force:
-        raise PermissionError("Presentation readiness gate is blocked; pass force=true to export editable PPTX anyway")
     binding_report = read_json(project_id, "presentation/binding_quality_report.json") or {}
-    if isinstance(binding_report, dict) and binding_report.get("state") == "blocked" and not force:
-        raise PermissionError("Presentation binding gate is blocked; pass force=true to export editable PPTX anyway")
 
-    # Classroom mode: check classroom_quality gate
     is_classroom = export_mode == "classroom"
-    if is_classroom:
-        from .storage import read_model as _rm
-        from .models import ClassroomQualityReport as _CQR
-        cqr = _rm(project_id, "classroom_quality_report.json", _CQR)
-        if cqr and cqr.state == "blocked" and not force:
-            raise PermissionError("Classroom quality gate blocked this export; pass force=true to proceed")
 
     spec_lock = read_json(project_id, "specs/spec_lock.json") or {}
     interaction_plan = read_json(project_id, "blueprints/interaction_plan.json") or {}
@@ -115,6 +116,7 @@ def export_editable_pptx(project_id: str, force: bool = False, export_mode: str 
         evidence_plan=evidence_plan, activity_plan=activity_plan, state_plan=state_plan,
         activity_bindings=activity_bindings,
     )
+    _apply_teacher_plan_notes(deck_plan, _rj(project_id, "presentation/presentation_teacher_plan.json"))
     _wj(project_id, "blueprints/pptx_deck_plan.json", deck_plan.model_dump(mode="json"))
     struct_report = build_pptx_structure_report(deck_plan)
     _wj(project_id, "quality/pptx_structure_report.json", struct_report)
@@ -181,6 +183,54 @@ def export_editable_pptx(project_id: str, force: bool = False, export_mode: str 
         },
     )
     return export_path
+
+
+def _assert_reconciled_production_contract(project_id: str) -> None:
+    required = (
+        "presentation/presentation_content_plan.reconciled.json",
+        "quality/presentation_asset_reconciliation_report.json",
+    )
+    root = ensure_project(project_id)
+    missing = [path for path in required if not (root / path).is_file()]
+    if missing:
+        raise PermissionError(f"Reconciled production artifacts are missing: {', '.join(missing)}")
+    report = read_json(project_id, "quality/presentation_asset_reconciliation_report.json")
+    if not isinstance(report, dict) or report.get("state") == "blocked":
+        raise PermissionError("Presentation asset reconciliation is blocked; PPTX export cannot proceed")
+    provenance = read_json(project_id, "presentation/legacy_blueprint_provenance.json")
+    expected = provenance.get("reconciled_content_fingerprint") if isinstance(provenance, dict) else ""
+    if not expected or artifact_fingerprint(project_id, required[0]) != expected:
+        raise PermissionError("Reconciled presentation provenance is stale; PPTX export cannot proceed")
+
+
+def _is_production_compatibility_blueprint(blueprint: LessonBlueprint) -> bool:
+    return bool(
+        blueprint.artifact_role == "legacy_compatibility"
+        and blueprint.canonical_source_artifact == "presentation/presentation_blueprint.json"
+        and blueprint.provenance_artifact == "presentation/legacy_blueprint_provenance.json"
+    )
+
+
+def _apply_teacher_plan_notes(deck_plan, payload: dict | None) -> None:
+    if not isinstance(payload, dict):
+        return
+    notes_by_slide: dict[int, list[str]] = {}
+    for item in payload.get("items", []):
+        if not isinstance(item, dict) or not item.get("target_legacy_slide_id"):
+            continue
+        slide_id = int(item["target_legacy_slide_id"])
+        notes = notes_by_slide.setdefault(slide_id, [])
+        notes.extend([
+            "Teacher observation:",
+            *[str(value) for value in item.get("observation_instructions", [])],
+            "Success criteria:",
+            *[str(value) for value in item.get("success_criteria", [])],
+            "Fallback/remediation:",
+            *[str(value) for value in item.get("fallback_remediation", [])],
+        ])
+    for slide in deck_plan.slides:
+        if slide.slide_id in notes_by_slide:
+            slide.speaker_notes.extend(notes_by_slide[slide.slide_id])
 
 
 def _new_master_presentation() -> Presentation:
@@ -257,6 +307,11 @@ def _render_component(slide, component, y: float) -> float:
         choices = "\n".join(f"{i + 1}. {choice}" for i, choice in enumerate(_list(data.get("choices"))))
         body = "\n".join(part for part in [data.get("audio_text", ""), choices, f"Answer: {data.get('answer', '')}"] if part)
         _add_activity_box(slide, title, body or "Listen and choose activity", 0.85, y, 6.4, 1.55)
+        return y + 1.75
+    if component.component_type == "ChoiceQuestion":
+        choices = "\n".join(f"{i + 1}. {choice}" for i, choice in enumerate(_list(data.get("choices"))))
+        body = "\n".join(part for part in [choices, f"Answer: {data.get('answer', '')}"] if part)
+        _add_activity_box(slide, title, body or "Choice activity", 0.85, y, 6.4, 1.55)
         return y + 1.75
     if component.component_type == "MatchGame":
         pairs = [pair for pair in _list(data.get("pairs")) if isinstance(pair, dict)]
@@ -413,6 +468,8 @@ def _render_master_slide(slide, root: Path, source, deck, manifest: AssetManifes
         _master_objectives(slide, source, deck)
     elif layout == "two_card_contrast":
         _master_contrast(slide, root, source, deck, manifest)
+    elif layout == "choice_question":
+        _master_choice(slide, source, deck)
     elif layout == "listen_choose":
         _master_listen(slide, source, deck)
     elif layout == "match_pairs":
@@ -540,6 +597,18 @@ def _master_listen(slide, source, deck) -> None:
         _add_text(slide, choice, x + 0.62, 3.48, card_width - 0.82, 0.62, 32, bold=True, color=_rgb(PROFILE.ink), center=True, font_name=PROFILE.chinese_font)
 
 
+def _master_choice(slide, source, deck) -> None:
+    _master_header(slide, source.title or "选一选", _first_scaffold(source) or "Choose the best answer.")
+    component = next((c for c in source.components if c.component_type == "ChoiceQuestion"), None)
+    choices = [str(choice) for choice in (component.data.get("choices", []) if component else [])][:4]
+    card_width = (11.45 - max(0, len(choices) - 1) * 0.35) / max(1, len(choices))
+    for index, choice in enumerate(choices):
+        x = 0.95 + index * (card_width + 0.35)
+        _master_card(slide, x, 2.35, card_width, 2.15, "FFFFFF")
+        _add_text(slide, chr(65 + index), x + 0.18, 2.58, 0.45, 0.42, 18, bold=True, color=_rgb(PROFILE.accent), center=True)
+        _add_text(slide, choice, x + 0.62, 3.05, card_width - 0.82, 0.68, 30, bold=True, color=_rgb(PROFILE.ink), center=True, font_name=PROFILE.chinese_font)
+
+
 def _master_match(slide, source, deck) -> None:
     _master_header(slide, source.title or "连一连", _first_scaffold(source) or "Match each greeting with its meaning.")
     component = next((c for c in source.components if c.component_type == "MatchGame"), None)
@@ -613,7 +682,7 @@ def _first_scaffold(source) -> str:
 
 SUPPORTED_DECK_LAYOUTS: set[str] = {
     "cover_title", "objectives_cards", "single_item_focus",
-    "two_card_contrast", "listen_choose", "dialogue_bubbles",
+    "two_card_contrast", "choice_question", "listen_choose", "dialogue_bubbles",
     "match_pairs", "summary_cards", "generic_content",
 }
 
