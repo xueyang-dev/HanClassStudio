@@ -319,6 +319,13 @@ def test_project_pipeline_route_runs_full_generation(tmp_path, monkeypatch) -> N
     assert body["asset_manifest"] is not None
     assert body["preview_url"] == f"/runtime/projects/{project_id}/courseware/lesson.html"
     assert body["export_url"] == f"/api/projects/{project_id}/export"
+    delivery_actions = next(
+        stage["available_actions"]
+        for stage in body["stages"]
+        if stage["stage_id"] == "delivery"
+    )
+    assert "export" in delivery_actions
+    assert "force_export" not in delivery_actions
     assert (project_root / "specs" / "lesson_spec.md").exists()
     assert (project_root / "specs" / "spec_lock.json").exists()
     assert (project_root / "blueprints" / "lesson_blueprint.json").exists()

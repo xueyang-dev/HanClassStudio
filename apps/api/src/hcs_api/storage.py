@@ -933,7 +933,8 @@ def _project_stages(
             warnings=gate_summary.warnings,
             available_actions=(
                 ["agent_package", "agent_validate"]
-                + (["export", "force_export"] if gate_summary.force_export_allowed else [])
+                + (["export"] if gate_summary.export_allowed else [])
+                + (["force_export"] if gate_summary.force_export_allowed else [])
             ),
         ),
     ]
