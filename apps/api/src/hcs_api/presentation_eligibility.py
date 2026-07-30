@@ -31,7 +31,11 @@ SUPPORTED_ROUTES = {
     "mixed_lesson",
 }
 
-SUPPORTED_PRESENTATION_MODES = frozenset(MODE_ADAPTER_MATRIX)
+# CharacterFormation remains a compatibility projection, but its current
+# ``parts=list(character)`` payload is not a source-grounded formation
+# contract. Keep it out of production eligibility until stroke/structure
+# provenance is modeled upstream.
+SUPPORTED_PRESENTATION_MODES = frozenset(MODE_ADAPTER_MATRIX) - {"character_formation"}
 
 ROUTE_MARKERS = {
     "greeting_lesson": ("greeting", "问候", "你好", "您好"),
@@ -78,6 +82,12 @@ def evaluate_production_presentation_eligibility(
     report.route_supported = route in SUPPORTED_ROUTES
     if not report.route_supported:
         _block(report, "PRODUCTION_ROUTE_UNSUPPORTED", f"Route '{route or 'unknown'}' has no production State-Evidence compiler support.")
+    if route == "character_lesson":
+        _block(
+            report,
+            "PRODUCTION_CHARACTER_FORMATION_CONTRACT_UNAVAILABLE",
+            "Character lessons require a source-grounded stroke/formation contract before production export.",
+        )
 
     text = " ".join(
         value

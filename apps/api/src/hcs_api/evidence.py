@@ -38,10 +38,16 @@ def _evidence_for_goal(goal: LearningGoal, state_plan: LearningStatePlan, learne
     else:
         evidence_type, method, mode = "teacher_observation", "teacher_observation", "teacher"
 
-    state_from = next(
-        (transition.from_state for transition in state_plan.transitions if transition.to_state == goal.required_state_to_reach),
-        "",
+    transition = next(
+        (
+            candidate
+            for candidate in state_plan.transitions
+            if evidence_id in candidate.required_evidence_ids or evidence_id in candidate.optional_evidence_ids
+        ),
+        None,
     )
+    state_from = transition.from_state if transition else ""
+    state_to = transition.to_state if transition else goal.required_state_to_reach
     return EvidenceSpec(
         id=evidence_id,
         goal_id=goal.goal_id,
@@ -53,7 +59,7 @@ def _evidence_for_goal(goal: LearningGoal, state_plan: LearningStatePlan, learne
         confidence_level="high" if mode == "deterministic" else "teacher_review",
         limitations=["Preparatory recognition evidence only; confirm production later."] if goal.goal_type == "production" and is_beginner else [],
         state_from=state_from,
-        state_to=goal.required_state_to_reach,
+        state_to=state_to,
         target_items=goal.target_items,
         assessment_mode=mode,
         collector_refs=[f"act_{evidence_id.removeprefix('ev_')}"] ,

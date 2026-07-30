@@ -50,6 +50,27 @@ def check_evidence_alignment(
             _block(report, f"Evidence '{spec.evidence_id}' is missing goal_id.")
         elif spec.goal_id not in goals:
             _block(report, f"Evidence '{spec.evidence_id}' references invalid goal '{spec.goal_id}'.")
+        elif state_plan.transitions:
+            goal = goals[spec.goal_id]
+            transitions = [
+                transition
+                for transition in state_plan.transitions
+                if spec.evidence_id in transition.required_evidence_ids
+                or spec.evidence_id in transition.optional_evidence_ids
+            ]
+            if not transitions:
+                _block(report, f"Evidence '{spec.evidence_id}' is not attached to a learning transition.")
+            elif any(
+                transition.from_state != spec.state_from
+                or transition.to_state != spec.state_to
+                or transition.to_state != goal.required_state_to_reach
+                for transition in transitions
+            ):
+                _block(
+                    report,
+                    f"Evidence '{spec.evidence_id}' state contract does not match goal "
+                    f"'{goal.goal_id}' and its learning transition.",
+                )
         if _contains_forbidden_reference(spec.model_dump(mode="json"), FORBIDDEN_EVIDENCE_TERMS):
             message = f"Evidence '{spec.evidence_id}' contains presentation or layout details."
             report.presentation_independence.append(message)

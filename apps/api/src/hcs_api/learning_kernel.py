@@ -103,6 +103,16 @@ def _set_route_states(plan: LearningStatePlan, target_items: list[str], goals: l
         LearningState(state_id="controlled", state_type="controlled_production", target_items=target_items, prerequisites=["understood"]),
     ]
     plan.learning_goals = goals
+    understood_evidence = [
+        f"ev_{goal.goal_id.removeprefix('goal_')}"
+        for goal in goals
+        if goal.required_state_to_reach == "understood"
+    ]
+    controlled_evidence = [
+        f"ev_{goal.goal_id.removeprefix('goal_')}"
+        for goal in goals
+        if goal.required_state_to_reach == "controlled"
+    ]
     plan.transitions = [
         LearningTransition(
             from_state="unseen",
@@ -110,16 +120,21 @@ def _set_route_states(plan: LearningStatePlan, target_items: list[str], goals: l
             transition_intent="first_exposure",
             transition_policy="exposure_only",
         ),
-        *[
-            LearningTransition(
-                from_state="noticed" if index == 0 else "understood",
-                to_state="understood" if index == 0 else "controlled",
-                transition_intent="understanding" if index == 0 else "controlled_production",
-                required_evidence_ids=[f"ev_{goal.goal_id.removeprefix('goal_')}"],
-            )
-            for index, goal in enumerate(goals)
-        ],
     ]
+    if understood_evidence:
+        plan.transitions.append(LearningTransition(
+            from_state="noticed",
+            to_state="understood",
+            transition_intent="understanding",
+            required_evidence_ids=understood_evidence,
+        ))
+    if controlled_evidence:
+        plan.transitions.append(LearningTransition(
+            from_state="understood",
+            to_state="controlled",
+            transition_intent="controlled_production",
+            required_evidence_ids=controlled_evidence,
+        ))
 
 
 def _build_vocabulary_plan(plan: LearningStatePlan, vocabulary: list[str]) -> None:

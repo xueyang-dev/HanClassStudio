@@ -73,6 +73,88 @@ ROUTE_FIXTURES = {
     ),
 }
 
+SOURCE_ROUTE_FIXTURES = {
+    "greeting_lesson": SourceMaterial(
+        source_type="pdf",
+        original_filename="greeting.pdf",
+        pages=[SourcePage(
+            page_number=1,
+            title="你好与您好 Greeting",
+            text_blocks=[TextBlock(
+                id="greeting-source",
+                text="问候 打招呼\n你好 nǐ hǎo hello\n你好\n您好 nín hǎo polite hello\n您好\n你 您",
+            )],
+        )],
+    ),
+    "vocabulary_lesson": SourceMaterial(
+        source_type="pdf",
+        original_filename="vocabulary.pdf",
+        pages=[SourcePage(
+            page_number=1,
+            title="水果生词词汇 Vocabulary",
+            text_blocks=[TextBlock(
+                id="vocabulary-source",
+                text="词语 word\n苹果 píng guǒ apple\n苹果\n香蕉 xiāng jiāo banana\n香蕉\n生词 词汇 vocabulary word",
+            )],
+        )],
+    ),
+    "dialogue_lesson": SourceMaterial(
+        source_type="pdf",
+        original_filename="dialogue.pdf",
+        pages=[SourcePage(
+            page_number=1,
+            title="购物对话 Dialogue",
+            text_blocks=[TextBlock(
+                id="dialogue-source",
+                text=(
+                    "A：我要苹果。\nB：我要香蕉。\nA：苹果。\nB：香蕉。\n"
+                    "生词 苹果 píng guǒ apple 苹果 香蕉 xiāng jiāo banana 香蕉"
+                ),
+            )],
+        )],
+    ),
+    "character_lesson": SourceMaterial(
+        source_type="pdf",
+        original_filename="character.pdf",
+        pages=[SourcePage(
+            page_number=1,
+            title="汉字木 Character",
+            text_blocks=[TextBlock(
+                id="character-source",
+                text="汉字 笔画 笔顺 书写 character\n木 木 木\n人 人\n观察木字的结构。",
+            )],
+        )],
+    ),
+    "grammar_pattern_lesson": SourceMaterial(
+        source_type="pdf",
+        original_filename="grammar.pdf",
+        pages=[SourcePage(
+            page_number=1,
+            title="语法句型 Grammar Pattern",
+            text_blocks=[TextBlock(
+                id="grammar-source",
+                text="语法 句型 grammar pattern\n我在学习中文呢。\n我在学习中文呢。",
+            )],
+        )],
+    ),
+    "mixed_lesson": SourceMaterial(
+        source_type="pdf",
+        original_filename="mixed.pdf",
+        pages=[SourcePage(
+            page_number=1,
+            title="综合：对话、语法与词汇",
+            text_blocks=[TextBlock(
+                id="mixed-source",
+                text=(
+                    "A：我在买苹果呢。\nB：我也买香蕉。\n"
+                    "对话 dialogue 语法 句型 grammar 生词 词汇\n"
+                    "苹果 píng guǒ apple 苹果 香蕉 xiāng jiāo banana 香蕉"
+                ),
+            )],
+        )],
+    ),
+}
+
 
 def _compile_route(route: str):
     profile = LessonProfile(lesson_title=f"fixture:{route}")
@@ -98,7 +180,8 @@ def test_supported_routes_preserve_teaching_semantics(route: str) -> None:
 
     assert alignment.state != "blocked"
     assert content_report.state != "blocked"
-    assert eligibility.state == "pass"
+    expected_eligibility = "blocked" if route == "character_lesson" else "pass"
+    assert eligibility.state == expected_eligibility
     assert eligibility.route == route
     assert eligibility.goals_covered is True
     assert eligibility.structural_roles_complete is True
@@ -112,20 +195,23 @@ def test_supported_routes_preserve_teaching_semantics(route: str) -> None:
     assert all(unit.trace.activity_id == unit.activity_id for unit in learner_units)
     assert all(unit.trace.evidence_ids == unit.evidence_ids for unit in learner_units)
 
-    legacy = adapt_canonical_presentation_blueprint(canonical, content, allow_planned_media=True)
-    mapping = build_legacy_component_mapping(canonical, legacy, content)
-    assert mapping.state == "pass"
-    assert {item.structural_role for item in mapping.mappings}.issuperset({
-        "lesson_opening", "route_preview", "input_modeling", "learner_activity", "consolidation_summary",
-    })
-    internal_titles = {"Listening Choice", "Matching Response", "Guided Response", "Role Play Response"}
-    assert not {slide.title for slide in legacy.slides}.intersection(internal_titles)
-    deck = build_pptx_deck_plan(legacy)
-    assert [slide.traditional_layout for slide in deck.slides[:3]] == [
-        "cover_title", "objectives_cards", "single_item_focus",
-    ]
-    assert deck.slides[-1].traditional_layout == "summary_cards"
-    assert all(slide.main_focus or slide.target_text for slide in deck.slides)
+    legacy = None
+    deck = None
+    if eligibility.state == "pass":
+        legacy = adapt_canonical_presentation_blueprint(canonical, content, allow_planned_media=True)
+        mapping = build_legacy_component_mapping(canonical, legacy, content)
+        assert mapping.state == "pass"
+        assert {item.structural_role for item in mapping.mappings}.issuperset({
+            "lesson_opening", "route_preview", "input_modeling", "learner_activity", "consolidation_summary",
+        })
+        internal_titles = {"Listening Choice", "Matching Response", "Guided Response", "Role Play Response"}
+        assert not {slide.title for slide in legacy.slides}.intersection(internal_titles)
+        deck = build_pptx_deck_plan(legacy)
+        assert [slide.traditional_layout for slide in deck.slides[:3]] == [
+            "cover_title", "objectives_cards", "single_item_focus",
+        ]
+        assert deck.slides[-1].traditional_layout == "summary_cards"
+        assert all(slide.main_focus or slide.target_text for slide in deck.slides)
 
     if route == "greeting_lesson":
         assert any("greeting" in goal.description.lower() for goal in state.learning_goals)
@@ -136,14 +222,18 @@ def test_supported_routes_preserve_teaching_semantics(route: str) -> None:
     elif route == "dialogue_lesson":
         assert any(unit.presentation_mode == "role_play_response" for unit in learner_units)
         assert any("A：你好" in text or "B：再见" in text for unit in canonical.presentation_units for text in unit.learner_facing_content)
+        assert deck is not None
         assert any(slide.traditional_layout == "dialogue_bubbles" for slide in deck.slides)
     elif route == "character_lesson":
         assert any(unit.presentation_mode == "character_formation" for unit in learner_units)
         assert any("你" in unit.learner_facing_content for unit in learner_units)
-        assert any(slide.main_focus in {"你", "好"} for slide in deck.slides)
+        assert "PRODUCTION_CHARACTER_FORMATION_CONTRACT_UNAVAILABLE" in eligibility.error_codes
+        assert "character_formation" in eligibility.unsupported_presentation_modes
+        assert legacy is None
     elif route == "grammar_pattern_lesson":
         assert any("我在学习中文呢" in goal.description for goal in state.learning_goals)
         assert all(unit.presentation_mode == "guided_response" for unit in learner_units)
+        assert deck is not None
         assert any("我在学习中文呢" in slide.target_text for slide in deck.slides)
     else:
         assert len(learner_units) >= 2
@@ -179,7 +269,7 @@ def test_eligibility_blocks_placeholder_route_content() -> None:
 def test_adapter_matrix_is_explicit_and_unknown_mode_blocks() -> None:
     assert MODE_ADAPTER_MATRIX["listening_choice"]["component_type"] == "ListenAndChoose"
     assert MODE_ADAPTER_MATRIX["matching_response"]["component_type"] == "MatchGame"
-    assert MODE_ADAPTER_MATRIX["choice_response"]["component_type"] == "VocabularyFlipCard"
+    assert MODE_ADAPTER_MATRIX["choice_response"]["component_type"] == "ChoiceQuestion"
     assert MODE_ADAPTER_MATRIX["guided_response"]["component_type"] is None
     assert MODE_ADAPTER_MATRIX["role_play_response"]["slide_type"] == "DialogueSlide"
     assert MODE_ADAPTER_MATRIX["character_formation"]["component_type"] == "CharacterFormation"
@@ -252,6 +342,8 @@ def test_teacher_channel_reaches_pptx_notes_and_not_classroom_html(tmp_path: Pat
         ("presentation/activity_bindings.json", PresentationBindingPlan()),
     ):
         write_json(project_id, path, model.model_dump(mode="json", by_alias=True))
+    write_json(project_id, "quality/presentation_readiness_report.json", {"state": "pass"})
+    write_json(project_id, "presentation/binding_quality_report.json", {"state": "pass"})
     write_json(project_id, "quality/presentation_asset_reconciliation_report.json", {"state": "pass"})
     write_json(project_id, "quality/evidence_alignment_report.json", alignment.model_dump(mode="json", by_alias=True))
     provenance = build_legacy_blueprint_provenance(
@@ -357,3 +449,127 @@ def test_reconciliation_block_stops_stepwise_and_full_pipeline(tmp_path: Path, m
     assert not (full_root / "blueprints/lesson_blueprint.json").exists()
     assert not (full_root / "courseware/lesson.html").exists()
     assert storage.read_json("full-blocked", "quality/presentation_revision_plan.json")["state"] == "blocked"
+
+
+@pytest.mark.parametrize("route", tuple(SOURCE_ROUTE_FIXTURES))
+def test_real_source_reaches_only_semantically_eligible_production(
+    route: str,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    runtime = tmp_path / "runtime"
+    monkeypatch.setattr(storage, "RUNTIME_DIR", runtime)
+    monkeypatch.setattr(storage, "PROJECTS_DIR", runtime / "projects")
+    project_id = f"source-{route}"
+    root = storage.ensure_project(project_id)
+    storage.write_model(project_id, "source_material.json", SOURCE_ROUTE_FIXTURES[route])
+    storage.write_model(
+        project_id,
+        "lesson_profile.json",
+        LessonProfile(lesson_title=f"source fixture: {route}"),
+    )
+
+    stage = pipeline._compile_blueprint_stage(project_id, ProviderSettings())
+
+    assert stage.candidates.route_hint == route
+    assert stage.state_plan.route_hint == route
+    assert stage.alignment.state != "blocked"
+    assert stage.canonical is not None
+    learner_units = [
+        unit
+        for unit in stage.canonical.presentation_units
+        if unit.unit_role == "learner_interaction"
+    ]
+    assert learner_units
+    assert all(unit.evidence_ids and unit.activity_id for unit in learner_units)
+    assert {
+        "lesson_opening",
+        "route_preview",
+        "input_modeling",
+        "learner_activity",
+        "consolidation_summary",
+    }.issubset({unit.structural_role for unit in stage.canonical.presentation_units})
+
+    if route == "character_lesson":
+        assert stage.blocked is True
+        assert stage.eligibility is not None
+        assert "PRODUCTION_CHARACTER_FORMATION_CONTRACT_UNAVAILABLE" in stage.eligibility.error_codes
+        assert stage.legacy is None
+        assert not (root / "blueprints/lesson_blueprint.json").exists()
+        return
+
+    assert stage.blocked is False
+    assert stage.eligibility is not None and stage.eligibility.state == "pass"
+    assert stage.legacy is not None
+    assert (root / "blueprints/lesson_blueprint.json").is_file()
+    component_types = {
+        component.component_type
+        for slide in stage.legacy.slides
+        for component in slide.components
+    }
+    if route == "greeting_lesson":
+        assert {"你好", "您好"}.issubset({
+            item
+            for goal in stage.state_plan.learning_goals
+            for item in goal.target_items
+        })
+        assert "ChoiceQuestion" in component_types
+    elif route == "vocabulary_lesson":
+        targets = {
+            item
+            for goal in stage.state_plan.learning_goals
+            for item in goal.target_items
+        }
+        assert {"苹果", "香蕉"}.issubset(targets)
+        assert "ChoiceQuestion" in component_types
+    elif route == "dialogue_lesson":
+        assert any(unit.presentation_mode == "role_play_response" for unit in learner_units)
+        assert any(
+            "苹果" in text or "香蕉" in text
+            for unit in stage.canonical.presentation_units
+            for text in unit.learner_facing_content
+        )
+    elif route == "grammar_pattern_lesson":
+        assert any(
+            "sb. + 在 + V + 呢" in item
+            for goal in stage.state_plan.learning_goals
+            for item in goal.target_items
+        )
+        assert all(unit.presentation_mode == "guided_response" for unit in learner_units)
+    elif route == "mixed_lesson":
+        assert len(learner_units) >= 2
+        assert len({unit.presentation_mode for unit in learner_units}) >= 2
+
+
+def test_dialogue_goal_evidence_transition_contract_is_consistent() -> None:
+    state, evidence, _activities, alignment, canonical, _content, _report, eligibility = _compile_route(
+        "dialogue_lesson",
+    )
+
+    assert alignment.state != "blocked"
+    assert eligibility.state == "pass"
+    goal_by_id = {goal.goal_id: goal for goal in state.learning_goals}
+    for spec in evidence.evidence_specs:
+        transitions = [
+            transition
+            for transition in state.transitions
+            if spec.evidence_id in transition.required_evidence_ids
+        ]
+        assert len(transitions) == 1
+        transition = transitions[0]
+        assert spec.state_from == transition.from_state
+        assert spec.state_to == transition.to_state
+        assert spec.state_to == goal_by_id[spec.goal_id].required_state_to_reach
+
+    understanding = next(
+        transition for transition in state.transitions if transition.to_state == "understood"
+    )
+    assert {
+        "ev_dialogue_input",
+        "ev_dialogue_response",
+    }.issubset(set(understanding.required_evidence_ids))
+    assert any(
+        unit.presentation_mode == "role_play_response"
+        and unit.evidence_ids == ["ev_role_play_dialogue"]
+        for unit in canonical.presentation_units
+    )
